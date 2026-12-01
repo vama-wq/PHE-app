@@ -151,6 +151,9 @@ router.get('/picks/today', authenticate, async (req, res) => {
   const picks = await getDB().all(`
     SELECT DISTINCT ON (jc.id) jc.*, o.order_code, c.customer_code,
       (jc.dispatch_date::date - CURRENT_DATE) as days_until_dispatch,
+      -- the item's heater fittings, so a Cap's sleeve box shows from Today's Work too
+      (SELECT oi.fittings FROM order_items oi WHERE oi.id = COALESCE(jc.order_item_id,
+          (SELECT id FROM order_items WHERE order_id = jc.order_id AND drawing_number = jc.drawing_no ORDER BY id LIMIT 1))) as fittings,
       EXISTS(
         SELECT 1 FROM production_daily_reports
         WHERE job_card_id = jc.id AND report_date = $1

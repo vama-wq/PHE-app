@@ -111,7 +111,9 @@ export default function ProductionDashboard() {
           picks={todayPicks}
           canManage={canManage}
           onUnpick={async (id) => { await unpickCard(id); load(); }}
-          onChecklist={setChecklistTarget}
+          // Today's picks are a light list (no fittings, compulsory stages…): open
+          // the checklist with the full card, so e.g. a Cap's sleeve box shows.
+          onChecklist={(c) => setChecklistTarget(allCards.find(x => x.id === c.id) || c)}
           onPickMore={() => setShowPickModal(true)}
         />
       ) : (
