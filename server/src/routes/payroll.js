@@ -59,12 +59,26 @@ const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 // the run's month: labour gets +1 day's rate each. A holiday is never an absent
 // day (the ESSL parse skips holiday dates like Sundays — owner, 2 Oct 2026), so
 // fixed workers' absent days are all real absences and are cut in full.
+// holidays: the month's paid holiday DATES (or just their number). line.joined_day
+// (the worker's joining date, YYYY-MM-DD) and line.left_job decide what is paid
+// (owner, 1 Dec 2026): nothing for days before joining — no holiday from before
+// it, and for monthly staff not the Sundays/days before it either; a worker
+// marked "Left" is paid for the days actually worked only (as chosen for Mukesh:
+// no Sundays or holidays). OT, late cut and advance work as always.
+function joinedThisMonth(line, month) {
+  const j = line.joined_day;
+  return j && month && String(j).slice(0, 7) >= month ? String(j) : null;
+}
 function computeLine(emp, line, holidays = 0, month = null) {
   const present = Number(line.present_days || 0);
   const absent = Number(line.absent_days || 0);
   const ot = Number(line.ot_hours || 0);
   const creditUsed = Number(line.leave_credit_used || 0);
-  const hol = Math.max(Number(holidays) || 0, 0);
+  const left = !!line.left_job;
+  const joinDay = joinedThisMonth(line, month);
+  const hol = left ? 0 : Array.isArray(holidays)
+    ? holidays.filter(d => !joinDay || String(d) >= joinDay).length
+    : Math.max(Number(holidays) || 0, 0);
   // Only Admin and Production (with leave) get petrol
   const petrol = PETROL_GROUPS.includes(emp.worker_group) ? Number(line.petrol ?? emp.petrol_monthly ?? 0) : 0;
   const advance = Number(line.advance_deduction || 0);
@@ -102,7 +116,13 @@ function computeLine(emp, line, holidays = 0, month = null) {
   // Holidays are already left out of absent_days, so every absent day counts
   const deductibleAbsent = Math.max(absent, 0);
   const chargedAbsent = Math.max(deductibleAbsent - creditUsed, 0);
-  const absentDeduction = rnd(perDay * chargedAbsent);
+  // Joined during this month: the days before the joining date (Sundays and
+  // holidays among them too) are not paid; absences after it are cut as usual.
+  const preDays = !left && joinDay && joinDay.slice(0, 7) === month ? Math.min(Number(joinDay.slice(8, 10)) - 1, basisDays(month, emp.worker_group)) : 0;
+  // Left during this month: pay the days worked, nothing else.
+  const absentDeduction = left
+    ? Math.max(rnd(salary) - rnd(perDay * present), 0)
+    : Math.min(rnd(perDay * (chargedAbsent + preDays)), rnd(salary));
   const otAmount = rnd((perDay / otDiv) * ot);
   const lateDeduction = rnd((lateCutMin / 60) * (perDay / otDiv));
   const pet = rnd(petrol);
@@ -139,6 +159,10 @@ async function leaveBalance(db, employeeId) {
   return Number(row.bal);
 }
 
+// A DATE column as pg returns it (a Date at local midnight) or a string → YYYY-MM-DD.
+const ymd = (d) => !d ? null : (d instanceof Date
+  ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10));
+
 // Parse an ESSL PDF and turn it into per-line attendance for this run's
 // employees. present from the report; for fixed groups absent = workingDays −
 // present (unlisted days count as absent until the owner corrects); OT hours
@@ -151,12 +175,17 @@ async function esslToAttendance(buffer, employees, workingDays, holidayDates = [
   const updates = [];
   for (const [empId, agg] of matched) {
     const emp = empById[empId];
+    // A worker who joined during the report's period: absences before the joining
+    // date are dropped — those days are already unpaid (computeLine).
+    const jd = ymd(emp.joined_on);
+    const absent = jd && parsed.period?.from && jd > parsed.period.from
+      ? (agg.absentDates || []).filter(d => d >= jd).length : agg.absent;
     updates.push({
       employee_id: empId,
       present_days: agg.present,
       // Deduct only the days the device actually marked Absent (Sundays already
       // excluded) — same for fixed and labour; never (working_days − present).
-      absent_days: agg.absent,
+      absent_days: absent,
       // OT: labour (5:30 PM) + production-no-leave (7:00 PM); others 0
       ot_hours: esslOtHours(emp.worker_group, agg.outMinsList),
       // Late arrivals past the group's threshold → graduated cut minutes
@@ -175,7 +204,7 @@ async function applyAttendanceUpdates(client, runId, updates, holidays = 0) {
   for (const u of updates) {
     const { rows } = await client.query(
       `SELECT pl.*, e.worker_group AS eg, e.daily_rate AS e_rate, e.monthly_salary AS e_salary,
-              e.petrol_monthly AS e_petrol
+              e.petrol_monthly AS e_petrol, to_char(e.joined_on, 'YYYY-MM-DD') AS joined_day
        FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id
        WHERE pl.run_id=$1 AND pl.employee_id=$2`, [runId, u.employee_id]);
     const line = rows[0];
@@ -206,7 +235,7 @@ async function applyAttendanceUpdates(client, runId, updates, holidays = 0) {
 // not only the rows just edited. Approval re-prices again before locking.
 async function repriceRun(client, runId, holidays, month) {
   const { rows } = await client.query(
-    `SELECT pl.*, e.daily_rate AS e_rate, e.monthly_salary AS e_salary
+    `SELECT pl.*, e.daily_rate AS e_rate, e.monthly_salary AS e_salary, to_char(e.joined_on, 'YYYY-MM-DD') AS joined_day
        FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id WHERE pl.run_id=$1`, [runId]);
   for (const line of rows) {
     const emp = { worker_group: line.worker_group, daily_rate: line.worker_group === 'labour' ? line.e_rate : null,
@@ -224,7 +253,7 @@ async function repriceRun(client, runId, holidays, month) {
 // both see everything; they are the only roles the payroll routes admit, so
 // this is a safety net for a role added later, not a filter on accounts.
 const ATTENDANCE_FIELDS = ['id', 'run_id', 'employee_id', 'worker_group', 'present_days', 'absent_days',
-  'ot_hours', 'late_stay_days', 'late_days', 'long_leave_flag', 'remarks', 'name', 'active'];
+  'ot_hours', 'late_stay_days', 'late_days', 'long_leave_flag', 'remarks', 'name', 'active', 'left_job', 'joined_day'];
 function visibleLine(line, owner) {
   if (owner) return line;
   return Object.fromEntries(Object.entries(line).filter(([k]) => ATTENDANCE_FIELDS.includes(k)));
@@ -512,7 +541,7 @@ router.post('/runs', authenticate, authorize('owner', 'accounts'), ...uploadEssl
 
     const employees = await db.all('SELECT * FROM employees WHERE active = TRUE ORDER BY id');
     if (!employees.length) { discardFile(); return res.status(400).json({ error: 'Add employees first' }); }
-    const holidays = await paidHolidaysInMonth(db, month);
+    const holidays = await paidHolidayDates(db, month);
 
     // Parse the ESSL PDF up front (best-effort) so the grid arrives pre-filled
     let parseResult = null;
@@ -575,7 +604,7 @@ router.put('/runs/:id/parse-essl', authenticate, authorize('owner', 'accounts'),
     const employees = await db.all(
       'SELECT * FROM employees WHERE id IN (SELECT employee_id FROM payroll_lines WHERE run_id=$1)', [id]);
     const result = await esslToAttendance(buffer, employees, run.working_days, await paidHolidayDates(db, run.month));
-    const holidays = await paidHolidaysInMonth(db, run.month);
+    const holidays = await paidHolidayDates(db, run.month);
     await db.withTransaction(async (client) => {
       if (req.file?.storagePath) {
         const old = run.essl_file;
@@ -603,7 +632,7 @@ router.get('/runs/:id', authenticate, authorize('owner', 'accounts'), async (req
     if (!run) return res.status(404).json({ error: 'Run not found' });
     const full = seesPay(req);
     const lines = await db.all(`
-      SELECT pl.*, e.name, e.active, e.petrol_monthly, e.advance_balance,
+      SELECT pl.*, e.name, e.active, e.petrol_monthly, e.advance_balance, to_char(e.joined_on, 'YYYY-MM-DD') AS joined_day,
              e.bank_ac_no, e.ifsc_code, e.ac_holder_name
       FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id
       WHERE pl.run_id=$1
@@ -667,11 +696,11 @@ router.put('/runs/:id/attendance', authenticate, authorize('owner', 'accounts'),
     }
     const updates = Array.isArray(req.body.lines) ? req.body.lines : [];
     if (!updates.length) return res.status(400).json({ error: 'Nothing to update' });
-    const holidays = await paidHolidaysInMonth(db, run.month);
+    const holidays = await paidHolidayDates(db, run.month);
     await freezeOriginal(db, run);
     const isAccounts = req.user.role === 'accounts';
     const ATT_TRACKED = [['present_days', 'Present'], ['absent_days', 'Absent'], ['ot_hours', 'OT hours'],
-      ['late_stay_days', '6:30 stays'], ['leave_credit_used', 'Leave credit']];
+      ['late_stay_days', '6:30 stays'], ['leave_credit_used', 'Leave credit'], ['left_job', 'Left (paid days worked only)']];
     const errors = [];
 
     await db.withTransaction(async (client) => {
@@ -680,7 +709,7 @@ router.put('/runs/:id/attendance', authenticate, authorize('owner', 'accounts'),
         if (!Number.isInteger(lineId)) continue;
         const { rows } = await client.query(
           `SELECT pl.*, e.worker_group AS eg, e.daily_rate AS e_rate, e.monthly_salary AS e_salary,
-                  e.petrol_monthly AS e_petrol, e.name
+                  e.petrol_monthly AS e_petrol, e.name, to_char(e.joined_on, 'YYYY-MM-DD') AS joined_day
            FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id
            WHERE pl.id=$1 AND pl.run_id=$2`, [lineId, id]);
         const line = rows[0];
@@ -697,6 +726,7 @@ router.put('/runs/:id/attendance', authenticate, authorize('owner', 'accounts'),
           ot_hours: u.ot_hours != null ? Math.max(Number(u.ot_hours), 0) : line.ot_hours,
           late_stay_days: u.late_stay_days != null ? Math.max(parseInt(u.late_stay_days, 10) || 0, 0) : line.late_stay_days,
           leave_credit_used: clampedCredit,
+          left_job: u.left_job !== undefined ? (u.left_job === true || u.left_job === 'true') : !!line.left_job,
           // late_cut_minutes flows from the row (auto-computed at parse time)
         };
         const finalRemark = u.remarks !== undefined ? ((u.remarks || '').trim() || null) : line.remarks;
@@ -715,13 +745,13 @@ router.put('/runs/:id/attendance', authenticate, authorize('owner', 'accounts'),
         await client.query(
           `UPDATE payroll_lines SET present_days=$1, absent_days=$2, ot_hours=$3, late_stay_days=$4,
              leave_credit_used=$5, remarks=$6, long_leave_flag=$7, late_deduction=$8,
-             base_pay=$9, ot_amount=$10, absent_deduction=$11, holiday_pay=$12, total_payable=$13
+             base_pay=$9, ot_amount=$10, absent_deduction=$11, holiday_pay=$12, total_payable=$13, left_job=$15
            WHERE id=$14`,
           [merged.present_days, merged.absent_days, merged.ot_hours, merged.late_stay_days, clampedCredit,
            u.remarks !== undefined ? ((u.remarks || '').trim() || null) : line.remarks,
            LEAVE_GROUPS.includes(line.worker_group) && Number(merged.absent_days) > MAX_TOGETHER,
            pay.late_deduction,
-           pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay, pay.total_payable, lineId]);
+           pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay, pay.total_payable, lineId, merged.left_job]);
         if (diffs.length || remarkChanged) {
           const logged = diffs.map(d => ({ field: d.label, from: d.from, to: d.to }));
           if (remarkChanged) logged.push({ field: 'Remarks', from: line.remarks, to: finalRemark });
@@ -772,7 +802,7 @@ router.put('/runs/:id/review', authenticate, authorize('owner', 'accounts'), asy
     }
     const updates = Array.isArray(req.body.lines) ? req.body.lines : [];
     if (!updates.length) return res.status(400).json({ error: 'Nothing to update' });
-    const holidays = await paidHolidaysInMonth(db, run.month);
+    const holidays = await paidHolidayDates(db, run.month);
 
     await freezeOriginal(db, run);
 
@@ -789,7 +819,7 @@ router.put('/runs/:id/review', authenticate, authorize('owner', 'accounts'), asy
         if (!Number.isInteger(lineId)) continue;
         const { rows } = await client.query(
           `SELECT pl.*, e.worker_group AS eg, e.daily_rate AS e_rate, e.monthly_salary AS e_salary,
-                  e.petrol_monthly AS e_petrol, e.advance_balance, e.name
+                  e.petrol_monthly AS e_petrol, e.advance_balance, e.name, to_char(e.joined_on, 'YYYY-MM-DD') AS joined_day
            FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id
            WHERE pl.id=$1 AND pl.run_id=$2`, [lineId, id]);
         const line = rows[0];
@@ -909,12 +939,11 @@ router.put('/runs/:id/approve', authenticate, authorize('owner'), async (req, re
       const run = runRows[0];
       if (!run || !['draft', 'submitted'].includes(run.status)) return { already: true };
       const isJanuary = run.month.endsWith('-01');
-      const { rows: hrows } = await client.query(
-        `SELECT COUNT(*)::int AS n FROM holidays WHERE paid=TRUE AND to_char(holiday_date,'YYYY-MM')=$1`, [run.month]);
-      const holidays = Number(hrows[0].n);
+      const holidays = (await client.query(
+        `SELECT to_char(holiday_date,'YYYY-MM-DD') AS d FROM holidays WHERE paid=TRUE AND to_char(holiday_date,'YYYY-MM')=$1`, [run.month])).rows.map(r => r.d);
       const lines = (await client.query(
         `SELECT pl.*, e.name, e.daily_rate AS e_rate, e.monthly_salary AS e_salary, e.petrol_monthly AS e_petrol,
-                e.advance_balance
+                e.advance_balance, to_char(e.joined_on, 'YYYY-MM-DD') AS joined_day
          FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id WHERE pl.run_id=$1`, [id])).rows;
 
       for (const line of lines) {
@@ -1059,10 +1088,52 @@ router.post('/runs/:id/add-employee', authenticate, authorize('owner', 'accounts
       [id, empId, emp.worker_group,
        emp.worker_group === 'labour' ? emp.daily_rate : r2(Number(emp.monthly_salary || 0) / basisDays(run.month, emp.worker_group)),
        FIXED_GROUPS.includes(emp.worker_group) ? emp.monthly_salary : null, petrol, emp.advance_balance || 0]);
-    res.status(201).json({ message: 'Worker added to run' });
+    // Fill the new line from the run's own attendance report, if it has one.
+    let filled = null;
+    if (run.essl_file) {
+      try {
+        const buffer = await downloadFromStorage(run.essl_file);
+        const result = await esslToAttendance(buffer, [emp], run.working_days, await paidHolidayDates(db, run.month));
+        const holidays = await paidHolidayDates(db, run.month);
+        await db.withTransaction(async (client) => {
+          await applyAttendanceUpdates(client, id, result.updates, holidays);
+          await repriceRun(client, id, holidays, run.month);
+        });
+        filled = result.updates[0] || null;
+      } catch (pe) { console.error('add-employee attendance (non-fatal):', pe.message); }
+    }
+    res.status(201).json({ message: filled ? `Worker added — ${filled.present_days} day(s) present from the report` : 'Worker added to run' });
   } catch (e) {
     console.error('add-employee error:', e);
     res.status(500).json({ error: 'Failed to add worker to run' });
+  }
+});
+
+// Workers the attendance report shows at work who are NOT in this run (owner,
+// 1 Dec 2026: Mukesh was inactive when November was made and was left out
+// silently). Active or not — the page names them and can add them.
+router.get('/runs/:id/missing-workers', authenticate, authorize('owner', 'accounts'), async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid run id' });
+    const db = getDB();
+    const run = await db.get('SELECT * FROM payroll_runs WHERE id=$1', [id]);
+    if (!run) return res.status(404).json({ error: 'Run not found' });
+    if (!run.essl_file || !['draft', 'submitted'].includes(run.status)) return res.json({ missing: [] });
+    const buffer = await downloadFromStorage(run.essl_file);
+    const parsed = await parseEssl(buffer, { holidayDates: await paidHolidayDates(db, run.month) });
+    const employees = await db.all('SELECT * FROM employees ORDER BY id');
+    const inRun = new Set((await db.all('SELECT employee_id FROM payroll_lines WHERE run_id=$1', [id])).map(r => r.employee_id));
+    const { matched } = matchEmployees(parsed.workers, employees);
+    const missing = [];
+    for (const e of employees) {
+      const a = matched.get(e.id);
+      if (!inRun.has(e.id) && a && a.present > 0) missing.push({ employee_id: e.id, name: e.name, active: e.active, present_days: a.present });
+    }
+    res.json({ missing });
+  } catch (e) {
+    console.error('missing-workers error:', e);
+    res.status(500).json({ error: 'Failed to check the report for missing workers' });
   }
 });
 
@@ -1156,5 +1227,9 @@ router.put('/runs/:id/mark-paid', authenticate, authorize('owner'), async (req, 
     res.status(500).json({ error: 'Failed to mark paid' });
   }
 });
+
+// For scripts/test_payroll_left.cjs.
+router.computeLine = computeLine;
+router.repriceRun = repriceRun;
 
 module.exports = router;

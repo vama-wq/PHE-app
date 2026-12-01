@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+
+const fmtDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import api from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
@@ -28,6 +30,8 @@ export default function PayrollRun() {
   const canWork = isOwner || user.role === 'accounts';
   const [data, setData] = useState(null);
   const [changes, setChanges] = useState([]);
+  const [missing, setMissing] = useState([]);   // at work in the report, not in this run
+  const [adding, setAdding] = useState(null);
   const [edits, setEdits] = useState({}); // lineId → field changes
   const [saving, setSaving] = useState(false);
   const [warnings, setWarnings] = useState([]);
@@ -35,6 +39,7 @@ export default function PayrollRun() {
 
   const load = () => {
     api.get(`/payroll/runs/${id}/changes`).then(r => setChanges(r.data)).catch(() => {});
+    api.get(`/payroll/runs/${id}/missing-workers`).then(r => setMissing(r.data.missing || [])).catch(() => setMissing([]));
     return api.get(`/payroll/runs/${id}`).then(r => { setData(r.data); setEdits({}); }).catch(e => setError(e.response?.data?.error || 'Failed to load'));
   };
 
@@ -73,6 +78,14 @@ export default function PayrollRun() {
     } catch (err) { alert(err.response?.data?.error || 'Failed to parse ESSL'); }
   };
 
+  const addMissing = async (m) => {
+    if (dirty) return alert('Save your changes first.');
+    setAdding(m.employee_id);
+    try { const r = await api.post(`/payroll/runs/${id}/add-employee`, { employee_id: m.employee_id }); alert(`${m.name}: ${r.data.message}. Tick "Left" on the row if they have left.`); await load(); }
+    catch (err) { alert(err.response?.data?.error || 'Could not add the worker'); }
+    finally { setAdding(null); }
+  };
+
   const deleteRun = async () => {
     if (!window.confirm('Delete this draft run? Attendance entered so far will be lost.')) return;
     try { await api.delete(`/payroll/runs/${id}`); navigate('/payroll'); }
@@ -89,6 +102,23 @@ export default function PayrollRun() {
   const val = (l, k) => edits[l.id]?.[k] !== undefined ? edits[l.id][k] : (l[k] ?? '');
   const setVal = (l, k) => (e) => setEdits(p => ({ ...p, [l.id]: { ...p[l.id], [k]: e.target.value } }));
   const dirty = Object.keys(edits).length > 0;
+  // Under a worker's name: their joining date this month, and "Left" — paid for the
+  // days worked only, no Sundays or holidays (owner, 1 Dec 2026).
+  const nameExtras = (l) => {
+    const left = !!val(l, 'left_job') && val(l, 'left_job') !== 'false';
+    const joined = l.joined_day && l.joined_day.slice(0, 7) === run.month ? l.joined_day : null;
+    return (
+      <div className="mt-0.5 flex items-center gap-2 flex-wrap">
+        {joined && <span className="text-[10px] font-semibold bg-sky-100 text-sky-800 rounded px-1.5 py-0.5" title="Nothing is paid for the days before this date">Joined {fmtDay(joined)}</span>}
+        {editable && canWork ? (
+          <label className="flex items-center gap-1 text-[11px] font-normal text-gray-500" title="They have left: pay only the days actually worked — no Sundays or holidays. OT, late cut and advance still apply.">
+            <input type="checkbox" checked={left} onChange={e => setEdits(p => ({ ...p, [l.id]: { ...p[l.id], left_job: e.target.checked } }))} /> Left
+          </label>
+        ) : left ? <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 rounded px-1.5 py-0.5">Left · days worked only</span> : null}
+        {editable && canWork && left && <span className="text-[10px] font-semibold bg-amber-100 text-amber-800 rounded px-1.5 py-0.5">pays days worked only</span>}
+      </div>
+    );
+  };
 
   const saveGrid = async () => {
     if (!dirty) return;
@@ -97,7 +127,7 @@ export default function PayrollRun() {
     try {
       const payload = Object.entries(edits).map(([lineId, ch]) => ({ id: lineId, ...ch }));
       // Attendance fields go to /attendance; owner-only fields to /review
-      const attFields = ['present_days', 'absent_days', 'ot_hours', 'late_stay_days', 'remarks'];
+      const attFields = ['present_days', 'absent_days', 'ot_hours', 'late_stay_days', 'left_job', 'remarks'];
       const revFields = ['leave_credit_used', 'sick_credit_earned', 'petrol', 'advance_deduction', 'remarks'];
       const att = payload.map(u => Object.fromEntries(Object.entries(u).filter(([k]) => k === 'id' || attFields.includes(k)))).filter(u => Object.keys(u).length > 1);
       const rev = payload.map(u => Object.fromEntries(Object.entries(u).filter(([k]) => k === 'id' || revFields.includes(k)))).filter(u => Object.keys(u).length > 1);
@@ -251,6 +281,18 @@ export default function PayrollRun() {
         </div>
       </div>
 
+      {editable && missing.length > 0 && (
+        <div className="mb-4 text-sm rounded-xl px-4 py-3 bg-red-50 border border-red-200 text-red-800">
+          <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle size={14} /> The attendance report shows these workers at work, but they are not in this payroll:</div>
+          {missing.map(m => (
+            <div key={m.employee_id} className="flex items-center gap-3 mt-1.5">
+              <span>{m.name} — {m.present_days} day{m.present_days === 1 ? '' : 's'} present{m.active ? '' : ' (marked inactive)'}</span>
+              {canWork && <button className="btn-secondary btn-sm" onClick={() => addMissing(m)} disabled={adding === m.employee_id}>{adding === m.employee_id ? 'Adding…' : 'Add to this payroll'}</button>}
+            </div>
+          ))}
+        </div>
+      )}
+
       {warnings.length > 0 && (
         <div className="mb-4 text-sm rounded-xl px-4 py-3 bg-amber-50 border border-amber-200 text-amber-800">
           {warnings.map((w, i) => <div key={i} className="flex items-center gap-1.5"><AlertTriangle size={13} /> {w}</div>)}
@@ -286,7 +328,7 @@ export default function PayrollRun() {
             <tbody className="divide-y divide-gray-100">
               {labour.map(l => (
                 <tr key={l.id} className="hover:bg-gray-50">
-                  <td className="table-cell text-sm font-medium text-gray-800">{l.name}</td>
+                  <td className="table-cell text-sm font-medium text-gray-800">{l.name}{nameExtras(l)}</td>
                   {canWork && <td className="table-cell text-right text-sm">{inr(l.daily_rate || 0)}</td>}
                   <td className="table-cell text-right">{numInput(l, 'present_days')}</td>
                   <td className="table-cell text-right">{numInput(l, 'absent_days')}</td>
@@ -362,6 +404,7 @@ export default function PayrollRun() {
                   <td className="table-cell text-sm font-medium text-gray-800">
                     {l.name}
                     {l.long_leave_flag && <span className="ml-1.5 text-[9px] font-bold bg-red-100 text-red-700 rounded px-1 py-0.5" title="More than 7 leaves together">&gt;7 LEAVES</span>}
+                    {nameExtras(l)}
                   </td>
                   <td className="table-cell text-xs text-gray-500">
                     {l.worker_group === 'fixed_admin' ? 'Admin (8h)'

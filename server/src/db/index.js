@@ -2670,6 +2670,9 @@ async function initDB(retries = 20, delayMs = 10000) {
       set_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       set_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`);
+    // Payroll: a worker marked "Left" on a month is paid for the days worked
+    // only — no Sundays or holidays (owner, 1 Dec 2026).
+    await pool.query(`ALTER TABLE payroll_lines ADD COLUMN IF NOT EXISTS left_job BOOLEAN NOT NULL DEFAULT FALSE`);
     // Adjustments on a PO (owner, 18 Nov 2026): earlier costs that were to be
     // borne by the other party, settled on this PO — + when the supplier bore a
     // cost that was ours (we pay more), − when we bore one that was theirs (we
