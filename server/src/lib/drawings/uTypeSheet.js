@@ -847,27 +847,29 @@ function renderUTypeSheet(spec) {
     const nipH = sz.nipple ? sz.nipple.h : 18;
     const czQ = Math.min(card.coldZoneBigIn * 25.4 * sq, Math.max(0, xL - xT));
     out.push(K.viewTitle(150, 32, `TOP VIEW AND SIDE VIEW (SCALE 1:${nQ})`, 'Terminal end on the left · the loop (Q) as on her 12U3Q sheet · TO CONFIRM'));
-    // The loop, as on her 12U3Q sheet (owner, 2 Dec 2026: "yes that is the
-    // shape"): the legs run to the far end and turn round a plain U arc; over it
-    // lies a closed oval ring Q long — its far arc the same size, raised half a
-    // tube (Ø/2) — whose two sides slant by that half tube across to the near
-    // cap, so the tube crosses over itself (the side view shows one leg above
-    // the other). Centrelines: legs at ±rC, arcs of radius rC.
-    const ccP = rq, hd = (dq / 2) * sq;                       // leg offset from the middle; half a tube
-    const xcU = xO - rq - dpp / 2;                            // centre of the far (U) arc
-    const xcR = xcU - Math.max(0, qMm - woutQ) * sq;          // centre of the near cap of the ring
-    const tubePath = (d, w, fill) => K.path(d, { fill: 'none', stroke: C.sheath, sw: w + 0.6 }) + K.path(d, { fill: 'none', stroke: fill, sw: w });
-    const legD = (sy) => `M${K.f(xT)},${K.f(yC + sy * ccP)} L${K.f(xcU)},${K.f(yC + sy * ccP)}`;
-    const uArc = `M${K.f(xcU)},${K.f(yC - ccP)} A${K.f(ccP)},${K.f(ccP)} 0 0 1 ${K.f(xcU)},${K.f(yC + ccP)}`;
-    const ring = `M${K.f(xcR)},${K.f(yC - ccP)} L${K.f(xcU)},${K.f(yC - ccP - hd)} A${K.f(ccP)},${K.f(ccP)} 0 0 1 ${K.f(xcU)},${K.f(yC - hd + ccP)} L${K.f(xcR)},${K.f(yC + ccP)} A${K.f(ccP)},${K.f(ccP)} 0 0 1 ${K.f(xcR)},${K.f(yC - ccP)} Z`;
-    for (const sy of [-1, 1]) {
-      out.push(tubePath(legD(sy), dpp, C.heated));
-      out.push(K.line(xT, yC + sy * ccP, xcU, yC + sy * ccP, { w: 0.15, color: '#8a8a8a' }));
-    }
+    // The loop, as a straight tube folds into it (owner, 2 Dec 2026: "one leg of
+    // the U would be above the Q and the other below, if you bend a straight tube
+    // only that is how the shape will come"): one tube, three half-turns — the top
+    // leg runs to the far end and turns back (arc A) along the bottom lane to the
+    // near cap, turns (cap) and runs back along the top lane to the far end,
+    // turns again (arc B, raised half a tube) and returns as the bottom leg. The
+    // two folded runs are the Q, twice: total = 2 U + 2 Q. The top leg lies over
+    // the folds, the bottom leg under them. Centrelines: lanes at ±rC.
+    const ccP = rq, hd = (dq / 2) * sq;                       // lane offset from the middle; half a tube
+    const xcU = xO - rq - dpp / 2;                            // centre of the far arcs
+    const xcR = xcU - Math.max(0, qMm - woutQ) * sq;          // centre of the near cap
+    const tubePath = (d, fill = C.heated) => K.path(d, { fill: 'none', stroke: C.sheath, sw: dpp + 0.6 }) + K.path(d, { fill: 'none', stroke: fill, sw: dpp });
+    const f = K.f, arc = (r, x, y) => `A${f(r)},${f(r)} 0 0 1 ${f(x)},${f(y)}`;
+    const legTop = `M${f(xT)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP)}`;
+    const arcA = `M${f(xcU)},${f(yC - ccP)} ${arc(ccP, xcU, yC + ccP)}`;
+    const band1 = `M${f(xcU)},${f(yC + ccP)} L${f(xcR)},${f(yC + ccP)}`;
+    const cap = `M${f(xcR)},${f(yC + ccP)} ${arc(ccP, xcR, yC - ccP)}`;
+    const band2 = `M${f(xcR)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP - hd)}`;
+    const arcB = `M${f(xcU)},${f(yC - ccP - hd)} ${arc(ccP, xcU, yC + ccP - hd)}`;
+    const legBot = `M${f(xcU)},${f(yC + ccP - hd)} L${f(xcR)},${f(yC + ccP)} L${f(xT)},${f(yC + ccP)}`;
+    // under to over: the bottom leg, the folds, the top leg
+    for (const d of [legBot, band1, cap, arcA, band2, arcB, legTop]) out.push(tubePath(d));
     for (const sy of [-1, 1]) out.push(K.rect(xT, yC + sy * ccP - dpp / 2, czQ, dpp, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
-    out.push(tubePath(uArc, dpp, C.heated));
-    out.push(tubePath(ring, dpp, C.heated));
-    out.push(K.path(ring, { fill: 'none', stroke: '#8a8a8a', sw: 0.15 }));
     // the nipple on each tube end (its set is drawn in Detail D) and the pins
     for (const sy of [-1, 1]) {
       const y = yC + sy * rq;
