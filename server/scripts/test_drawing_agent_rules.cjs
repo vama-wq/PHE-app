@@ -499,12 +499,12 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
     && nothing.entry === null, JSON.stringify([esb, pinOnly.entry.source]));
   // partSizesFor over a stub of the inventory (no database).
   const stubRows = [{ code: 'ESB-08', notes: 'ESB 8mm OD-7.93, Height: 4.3, Hole: 4.2' }, { code: 'NIP-BR-M12-HEX', notes: 'M12 Brass Nipple Nut - Hex,OD=18.98,ID=10.50,Thickness=5.02' },
-    { code: 'TP-HV-M6XM4', notes: null }, { code: 'IWS-FIB-M12-RD', notes: null }, { code: 'NUT-SS-M4-08', notes: 'M4 SS Nut - 8mm OD=8mm,ID=4mm,Thickness-2.88' }];
+    { code: 'TP-HV-M6XM4', notes: null }, { code: 'IWS-FIB-M99-XX', notes: null }, { code: 'NUT-SS-M4-08', notes: 'M4 SS Nut - 8mm OD=8mm,ID=4mm,Thickness-2.88' }];
   const stub = { all: async (q, prm) => stubRows.filter(r => prm[0].includes(r.code)) };
-  P.partSizesFor(stub, ['ESB-08', 'NIP-BR-M12-HEX', 'IWS-FIB-M12-RD', 'FIN-SS-08-VE', 'SPR-KD-36', 'TUB-SS304-038-T06', 'TP-HV-M6XM4', 'esb-08', 'NUT-SS-M4-08']).then(r => {
+  P.partSizesFor(stub, ['ESB-08', 'NIP-BR-M12-HEX', 'IWS-FIB-M99-XX', 'FIN-SS-08-VE', 'SPR-KD-36', 'TUB-SS304-038-T06', 'TP-HV-M6XM4', 'esb-08', 'NUT-SS-M4-08']).then(r => {
     ok('9e. a sheet\'s sizes: coil and tube are not asked for; ESB-08 by notes + drawing; the M12 nipple from the seed (its own notes describe the nut — reported); the fins from the seed; the fibre washer (no size anywhere) listed as "size not in inventory"; the heavy pin from her drawing (16 Nov 2026: hex 14 long, M6 stud on M4 from its code)',
       Object.keys(r.sizes).sort().join() === 'ESB-08,FIN-SS-08-VE,NIP-BR-M12-HEX,NUT-SS-M4-08,TP-HV-M6XM4' && r.sizes['TP-HV-M6XM4'].headLenMm === 14 && r.sizes['TP-HV-M6XM4'].pinThread === 'M4' && r.sizes['ESB-08'].lenMm === 4.3 && r.sizes['NIP-BR-M12-HEX'].lenMm === 26.5
-      && r.sizes['NUT-SS-M4-08'].thread === 'M4' && r.sizes['FIN-SS-08-VE'].odMm === 28.5 && r.missing.sort().join() === 'IWS-FIB-M12-RD'
+      && r.sizes['NUT-SS-M4-08'].thread === 'M4' && r.sizes['FIN-SS-08-VE'].odMm === 28.5 && r.missing.sort().join() === 'IWS-FIB-M99-XX'
       && r.ignored.length === 1 && /describe the nipple nut/.test(r.ignored[0].why) && r.conflicts.length === 1
       && R.stable(P.threadOf('TP-HV-M6XM4')) === R.stable({ thread: 'M6', pinThread: 'M4' }), JSON.stringify(r).slice(0, 400));
   });
