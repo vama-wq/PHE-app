@@ -521,6 +521,21 @@
       "material": "BRASS",
       "source": "inventory notes (16 Nov 2026)"
     },
+    "TP-HV-M6XM5": {
+      "kind": "pin",
+      "thread": "M6",
+      "pinThread": "M5",
+      "headOdMm": 7.97,
+      "afMm": 6.9,
+      "headLenMm": 14.0,
+      "spigotOdMm": 5.8,
+      "spigotLenMm": 12.9,
+      "lenMm": 26.9,
+      "material": "SS",
+      "source": "her item drawing 'M5 HEAVY TERMINAL PIN' 02.12.2026 (drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026 — the 11 mm heavy set (Ms. Vama, 16 Nov / 2 Dec 2026); across flats 6.9 as on the M4 pin (not printed on the M5 sheet; measured off it)",
+      "shape": "hex body 6.9 across flats (7.97 across corners) x 14.0, tapped M5 (bore 4.5); M6 stud Ø5.8 x 12.9; 26.9 overall",
+      "tubeMm": 11
+    },
     "TP-HV-M6XM4": {
       "kind": "pin",
       "thread": "M6",
@@ -533,7 +548,7 @@
       "lenMm": 26.9,
       "material": "SS",
       "source": "item drawing TP_HV_M6XM4.pdf (M4 HEAVY TERMINAL PIN, 29.05.2025; across flats from the M6XM3 sheet) — the 8 mm heavy set (Ms. Vama, 16 Nov 2026: 11 mm and 8 mm have different sizes)",
-      "shape": "hex body 6.9 across flats (7.97 across corners) × 14.0, tapped M4; M6 stud Ø5.8 × 12.9; 26.9 overall",
+      "shape": "hex body 6.9 across flats (7.97 across corners) × 14.0, tapped M4 (bore 3.8); M6 stud Ø5.8 × 12.9; 26.9 overall; re-issued 02.12.2026 with the same sizes",
       "tubeMm": 8
     },
     "TP-HV-M6XM3": {
@@ -553,23 +568,21 @@
     "NUT-HV-M6-07": {
       "kind": "nut",
       "thread": "M6",
-      "odMm": 10.97,
-      "afMm": 9.5,
-      "idMm": 5.1,
-      "lenMm": 4.3,
+      "odMm": 10.85,
+      "afMm": 9.4,
+      "idMm": 5.5,
+      "lenMm": 4.4,
       "material": "SS",
-      "source": "item drawing of NUT-HV-M6-07 (the heavy terminal pin sheet with its nut and washer) — the 8 mm heavy set (Ms. Vama, 16 Nov 2026: 11 mm and 8 mm have different sizes)",
-      "shape": "hex nut: 9.5 across flats (10.97 across corners), 4.3 thick",
-      "tubeMm": 8
+      "source": "her heavy terminal pin drawings (M4 and M5 HEAVY TERMINAL PIN, 02.12.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026 — the same nut on the 8 mm and the 11 mm heavy set (Ms. Vama, 2 Dec 2026); it was 9.5 across flats x 4.3 on the older sheet",
+      "shape": "hex nut: 9.4 across flats (10.85 across corners), 4.4 thick, bore 5.5"
     },
     "WSH-HV-07": {
       "kind": "washer",
-      "odMm": 12.5,
-      "idMm": 6.1,
-      "lenMm": 0.9,
+      "odMm": 12.3,
+      "idMm": 6.7,
+      "lenMm": 1.1,
       "material": "SS",
-      "source": "item drawing of NUT-HV-M6-07 (the heavy terminal pin sheet with its nut and washer) — the 8 mm heavy set (Ms. Vama, 16 Nov 2026: 11 mm and 8 mm have different sizes)",
-      "tubeMm": 8
+      "source": "her heavy terminal pin drawings (M4 and M5 HEAVY TERMINAL PIN, 02.12.2026), read 2 Dec 2026 — the same washer on the 8 mm and the 11 mm heavy set (Ms. Vama, 2 Dec 2026); it was OD 12.5 / ID 6.1 x 0.9 on the older sheet"
     }
   }
 }

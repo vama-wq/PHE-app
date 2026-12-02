@@ -831,11 +831,11 @@ function widthHistoryFlag({ rows, customerCode, diaMm, set, itemId, madeInsideMm
 // The fin line too (16 Nov 2026): FIN-MS-08 / FIN-SS-08-VE are for Ø8, FIN-MS-11 / FIN-SS-11-VE for Ø11.
 const PART_SIZE_RE = /^(?:ESB|NUT-(?:SS|BR)-M\d+|WSH-(?:SS|BR)|FIN-(?:MS|SS))-(08|11)(?![0-9])|^PVC-FB(08|11)-/;
 // The heavy terminal pin set (owner, 16 Nov 2026: "11mm size and 8mm have
-// different sizes"): every heavy set on the app's lists so far is the 8 mm one —
-// TP-HV-M6XM4 (on the Ø8's M4 pin), NUT-HV-M6-07, WSH-HV-07. TP-HV-M6XM5 sits on
-// the Ø11's M5 pin. The 11 mm set's own nut and washer are not in Inventory yet,
-// so an Ø11 list carrying the 8 mm ones is refused like any other-size part.
-const HEAVY_SIZE = { 'TP-HV-M6XM4': 8, 'NUT-HV-M6-07': 8, 'WSH-HV-07': 8, 'TP-HV-M6XM5': 11 };
+// different sizes"): the Ø8's pin is TP-HV-M6XM4 (M4 pin end), the Ø11's is
+// TP-HV-M6XM5 (M5 pin end). On 2 Dec 2026 she added the 11 mm pin and said both
+// sets use the same nut (NUT-HV-M6-07) and washer (WSH-HV-07).
+// The pins differ by tube; the heavy nut and washer are the same on both (owner, 2 Dec 2026: "they use the same nut and washer that 8mm uses").
+const HEAVY_SIZE = { 'TP-HV-M6XM4': 8, 'TP-HV-M6XM5': 11 };
 function partSizeOf(code) {
   const c = String(code || '').trim().toUpperCase();
   if (HEAVY_SIZE[c]) return HEAVY_SIZE[c];

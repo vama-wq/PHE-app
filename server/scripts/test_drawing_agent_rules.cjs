@@ -766,24 +766,28 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
   const short = R.fittingSetFor(rem, L2(['ESB-08', 50], ['TP-HV-M6XM4', 50], ['NUT-HV-M6-07', 25], ['WSH-HV-07', 50]), 25);
   const m4 = R.fittingSetFor(rem, L2(['ESB-08', 40], ['TP-HV-M6XM4', 40], ['NUT-HV-M6-07', 40], ['WSH-HV-07', 80], ['NUT-SS-M4-08', 24], ['NUT-BR-M4-08', 2]), 20);
   const PS = require(S + '/src/lib/drawings/partSizes.js').SEED;
-  ok('12a. heavy terminal pin set: 2 pins + 2 heavy nuts + 4 heavy washers per heater raises nothing; 1 nut / 2 washers per heater are flagged; M4 nuts on a heavy list (item 1922: 1.2 SS + 0.1 brass) are flagged; the heavy parts have their sizes from her drawings (pin hex 6.9 AF × 14 + M6 stud 5.8 × 12.9, nut 9.5 AF × 4.3, washer 12.5 / 6.1 × 0.9)',
+  ok('12a. heavy terminal pin set: 2 pins + 2 heavy nuts + 4 heavy washers per heater raises nothing; 1 nut / 2 washers per heater are flagged; M4 nuts on a heavy list (item 1922: 1.2 SS + 0.1 brass) are flagged; the heavy parts have their sizes from her drawings (pin hex 6.9 AF × 14 + M6 stud 5.8 × 12.9, nut 9.4 AF × 4.4, washer 12.3 / 6.7 × 1.1 from her 2 Dec 2026 sheets)',
     good.set === 'heavy_pin' && good.notes.length === 0
     && short.notes.some(x => /takes 2 heavy terminal nuts per heater .*the list has 1$/.test(x)) && short.notes.some(x => /takes 4 heavy terminal washers per heater .*the list has 2$/.test(x))
     && m4.notes.some(x => /also has 1\.3 M4 \/ M5 nut/.test(x))
-    && PS['TP-HV-M6XM4'].headLenMm === 14 && PS['TP-HV-M6XM4'].spigotLenMm === 12.9 && PS['NUT-HV-M6-07'].afMm === 9.5 && PS['WSH-HV-07'].odMm === 12.5,
+    && PS['TP-HV-M6XM4'].headLenMm === 14 && PS['TP-HV-M6XM4'].spigotLenMm === 12.9 && PS['NUT-HV-M6-07'].afMm === 9.4 && PS['WSH-HV-07'].odMm === 12.3,
     JSON.stringify([good.notes, short.notes, m4.notes]));
 }
 
-// 12b. 8 mm and 11 mm heavy sets differ (owner, 16 Nov 2026): the 8 mm set on an Ø11 list is refused, and the reverse.
+// 12b. 8 mm and 11 mm heavy PINS differ (owner, 16 Nov 2026); the nut and washer are the same on both (owner, 2 Dec 2026).
 {
   const L2 = (...xs) => xs.map(([code, qty]) => ({ code, qty }));
   const on11 = R.partsForOtherTube(L2(['ESB-11', 2], ['TP-HV-M6XM4', 2], ['NUT-HV-M6-07', 2], ['WSH-HV-07', 4]), 11);
   const on8 = R.partsForOtherTube(L2(['ESB-08', 2], ['TP-HV-M6XM4', 2], ['NUT-HV-M6-07', 2], ['WSH-HV-07', 4]), 8);
   const m5on8 = R.partsForOtherTube(L2(['TP-HV-M6XM5', 2]), 8);
+  const m5on11 = R.partsForOtherTube(L2(['ESB-11', 2], ['TP-HV-M6XM5', 2], ['NUT-HV-M6-07', 2], ['WSH-HV-07', 4]), 11);
   const PS = require(S + '/src/lib/drawings/partSizes.js').SEED;
-  ok('12b. heavy sets by tube: TP-HV-M6XM4 + NUT-HV-M6-07 + WSH-HV-07 are the 8 mm set — fine on Ø8, all three refused on Ø11; TP-HV-M6XM5 (M5 pin) refused on Ø8; the M5 pin has no seed size (its drawing is a copy of the M3 sheet)',
-    on8.length === 0 && on11.map(x => x.code).join() === 'TP-HV-M6XM4,NUT-HV-M6-07,WSH-HV-07' && m5on8.length === 1 && !PS['TP-HV-M6XM5'] && PS['NUT-HV-M6-07'].tubeMm === 8,
-    JSON.stringify([on11, m5on8]));
+  const m5 = PS['TP-HV-M6XM5'];
+  ok('12b. heavy pins by tube: the M4 pin is the 8 mm one (refused on Ø11), the M5 pin the 11 mm one (refused on Ø8, fine on Ø11); the heavy nut and washer are the same on both and refused on neither; the M5 pin has its sizes from her 2 Dec 2026 sheet (hex 6.9 AF x 14, M6 stud 5.8 x 12.9, 26.9)',
+    on8.length === 0 && on11.map(x => x.code).join() === 'TP-HV-M6XM4' && m5on8.length === 1 && m5on11.length === 0
+      && !!m5 && m5.headLenMm === 14 && m5.spigotLenMm === 12.9 && m5.spigotOdMm === 5.8 && m5.lenMm === 26.9 && m5.afMm === 6.9 && m5.pinThread === 'M5' && m5.tubeMm === 11
+      && PS['NUT-HV-M6-07'].tubeMm == null && PS['WSH-HV-07'].tubeMm == null,
+    JSON.stringify([on11, m5on8, m5on11]));
 }
 
 // 12c. The M16 ROUND nipple (NIP-BR-M16-ROUND) is drawn from its own item drawing, not the usual M16 size (owner, 2 Dec 2026, ORD-229-26): flange Ø25 + collar Ø16, head 11 long, Ø15.8 thread 20 long.
