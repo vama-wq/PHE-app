@@ -490,12 +490,17 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   const clientInsideMm = Math.abs(madeInside - clientInside) > 0.01 ? clientInside : null;
   if (rollerIsNew) p.flags.push(`New roller ${R.trimNum(roller)} mm to make before bending — not in your roller list`);
   // QU: total = 2 U + 2 Q + 2 × the nipple's size (inventory length), none without a nipple.
+  // Only when the item's inventory list has a nipple line (owner, 2 Dec 2026:
+  // "Nipple length will only be added if the inventory has a nipple in it") —
+  // a remark that names a nipple adds nothing by itself.
   let nipSizeMm = 0;
-  if (isQU && set && set.startsWith('nipple')) {
-    const nl = lines.find(l => roleFor(l.code) === 'nipple');
-    const ns = nl ? (await PS.partSizesFor(db, [nl.code])).sizes[nl.code] : null;
+  const quNipLine = isQU ? lines.find(l => roleFor(l.code) === 'nipple') : null;
+  if (quNipLine) {
+    const ns = (await PS.partSizesFor(db, [quNipLine.code])).sizes[quNipLine.code];
     if (ns && Number(ns.lenMm) > 0) nipSizeMm = Number(ns.lenMm);
-    else p.blocks.push(`the total length of a QU counts the nipple's size — ${nl ? `${nl.code} has no length in its inventory drawing or notes` : 'the list has no brass nipple'}; design to fix the list or the nipple's size`);
+    else p.blocks.push(`the total length of a QU counts the nipple on the list — ${quNipLine.code} has no length in its inventory drawing or notes; design to add it`);
+  } else if (isQU && set && set.startsWith('nipple')) {
+    p.flags.push('the remark names a nipple but the inventory list has none — the total length adds no nipple');
   }
   const TL = isQU ? R.totalLengthQU({ uIn, qIn, nippleMm: nipSizeMm, diaMm: d, outsideWidthMm: W })
     : R.totalLength({ uIn, diaMm: d, outsideWidthMm: W, nippleThreadMm: nipThreadMm });
