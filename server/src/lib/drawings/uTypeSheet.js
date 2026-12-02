@@ -847,17 +847,27 @@ function renderUTypeSheet(spec) {
     const nipH = sz.nipple ? sz.nipple.h : 18;
     const czQ = Math.min(card.coldZoneBigIn * 25.4 * sq, Math.max(0, xL - xT));
     out.push(K.viewTitle(150, 32, `TOP VIEW AND SIDE VIEW (SCALE 1:${nQ})`, 'Terminal end on the left · the loop (Q) as on her 12U3Q sheet · TO CONFIRM'));
-    // legs, top view: cold zone from the terminal end, then heated, up to the loop
+    // The loop, as on her 12U3Q sheet (owner, 2 Dec 2026: "yes that is the
+    // shape"): the legs run to the far end and turn round a plain U arc; over it
+    // lies a closed oval ring Q long — its far arc the same size, raised half a
+    // tube (Ø/2) — whose two sides slant by that half tube across to the near
+    // cap, so the tube crosses over itself (the side view shows one leg above
+    // the other). Centrelines: legs at ±rC, arcs of radius rC.
+    const ccP = rq, hd = (dq / 2) * sq;                       // leg offset from the middle; half a tube
+    const xcU = xO - rq - dpp / 2;                            // centre of the far (U) arc
+    const xcR = xcU - Math.max(0, qMm - woutQ) * sq;          // centre of the near cap of the ring
+    const tubePath = (d, w, fill) => K.path(d, { fill: 'none', stroke: C.sheath, sw: w + 0.6 }) + K.path(d, { fill: 'none', stroke: fill, sw: w });
+    const legD = (sy) => `M${K.f(xT)},${K.f(yC + sy * ccP)} L${K.f(xcU)},${K.f(yC + sy * ccP)}`;
+    const uArc = `M${K.f(xcU)},${K.f(yC - ccP)} A${K.f(ccP)},${K.f(ccP)} 0 0 1 ${K.f(xcU)},${K.f(yC + ccP)}`;
+    const ring = `M${K.f(xcR)},${K.f(yC - ccP)} L${K.f(xcU)},${K.f(yC - ccP - hd)} A${K.f(ccP)},${K.f(ccP)} 0 0 1 ${K.f(xcU)},${K.f(yC - hd + ccP)} L${K.f(xcR)},${K.f(yC + ccP)} A${K.f(ccP)},${K.f(ccP)} 0 0 1 ${K.f(xcR)},${K.f(yC - ccP)} Z`;
     for (const sy of [-1, 1]) {
-      const y = yC + sy * rq - dpp / 2;
-      out.push(K.rect(xT, y, Math.max(0, xL + Rq - xT), dpp, { fill: C.heated, stroke: C.sheath, sw: 0.3 }));
-      out.push(K.rect(xT, y, czQ, dpp, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
+      out.push(tubePath(legD(sy), dpp, C.heated));
+      out.push(K.line(xT, yC + sy * ccP, xcU, yC + sy * ccP, { w: 0.15, color: '#8a8a8a' }));
     }
-    // the loop: outside outline, inside outline, the tube's centreline
-    const stad = (x1, x2, R) => `M${K.f(x1 + R)},${K.f(yC - R)} L${K.f(x2 - R)},${K.f(yC - R)} A${K.f(R)},${K.f(R)} 0 0 1 ${K.f(x2 - R)},${K.f(yC + R)} L${K.f(x1 + R)},${K.f(yC + R)} A${K.f(R)},${K.f(R)} 0 0 1 ${K.f(x1 + R)},${K.f(yC - R)} Z`;
-    out.push(K.path(stad(xL, xO, Rq), { fill: C.heated, stroke: C.sheath, sw: 0.3 }));
-    out.push(K.path(stad(xL + dpp, xO - dpp, R2), { fill: '#fff', stroke: C.sheath, sw: 0.3 }));
-    out.push(K.path(stad(xL + dpp / 2, xO - dpp / 2, rq), { fill: 'none', stroke: '#8a8a8a', sw: 0.18 }));
+    for (const sy of [-1, 1]) out.push(K.rect(xT, yC + sy * ccP - dpp / 2, czQ, dpp, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
+    out.push(tubePath(uArc, dpp, C.heated));
+    out.push(tubePath(ring, dpp, C.heated));
+    out.push(K.path(ring, { fill: 'none', stroke: '#8a8a8a', sw: 0.15 }));
     // the nipple on each tube end (its set is drawn in Detail D) and the pins
     for (const sy of [-1, 1]) {
       const y = yC + sy * rq;
