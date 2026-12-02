@@ -128,8 +128,8 @@ function readRemarkGaps(t) {
 // R-a: the client's inside gap — her answer → the remark → the drawing number
 // → the Ø standard (27 inside on Ø8 and Ø11). → { mm, from, source (the page),
 // short (the element table), note (the sheet's notes) }.
-function insideDefault({ answerMm, remarkGap, dwgGap, diaMm }) {
-  const std = SHAPE_STANDARD[diaMm];
+function insideDefault({ answerMm, remarkGap, dwgGap, diaMm, standard = null }) {
+  const std = standard || SHAPE_STANDARD[diaMm];
   const asRead = (g) => (g.unitGiven ? (g.inches ? ` = ${trimNum(g.mm)} mm` : '') : g.inches ? ` — read as ${trimNum(g.n)}" = ${trimNum(g.mm)} mm` : ' — read as mm');
   if (answerMm != null) return { mm: round(answerMm, 2), from: 'answer', source: 'your answer', short: 'Ms. Vama', note: 'Ms. Vama' };
   if (remarkGap) {
@@ -141,18 +141,19 @@ function insideDefault({ answerMm, remarkGap, dwgGap, diaMm }) {
     return { mm: remarkGap.mm, from: 'remark', source: `the remark ("${remarkGap.text}"${asRead(remarkGap)})`, short: 'the remark', note: `the remark, "${remarkGap.text}"${asRead(remarkGap)}` };
   }
   if (dwgGap) return { mm: dwgGap.mm, from: 'drawing number', source: `the drawing number ("${dwgGap.text}"${asRead(dwgGap)})`, short: 'the drawing number', note: `the drawing number, "${dwgGap.text}"${asRead(dwgGap)}` };
+  if (standard) return { mm: std.insideMm, from: 'standard', source: `${std.label} (${std.insideMm} inside)`, short: std.label, note: std.label };
   return { mm: std.insideMm, from: 'standard', source: `the Ø${diaMm} standard (${std.insideMm} inside)`, short: `the Ø${diaMm} standard`, note: `the Ø${diaMm} standard` };
 }
 
 // R-f: an inside gap the bend cannot make is refused; one outside the widths
 // on her drawings is flagged.
-function insideChecks({ insideMm, diaMm }) {
+function insideChecks({ insideMm, diaMm, minSeen = null }) {
   const blocks = [], flags = [];
   const v = Number(insideMm);
   if (!Number.isFinite(v)) blocks.push(`the inside gap "${insideMm}" is not a number`);
   else if (v < diaMm) blocks.push(`inside gap ${trimNum(v)} mm is less than the tube (Ø${diaMm}) — the U cannot be bent`);
   else if (v > 300) blocks.push(`inside gap ${trimNum(v)} mm is over 300 mm — not a U the app draws`);
-  else if (v < INSIDE_SEEN_MM.min || v > INSIDE_SEEN_MM.max) flags.push(`inside gap ${trimNum(v)} mm is outside the widths on your drawings (24–100 inside) — check it`);
+  else if (v < (minSeen ?? INSIDE_SEEN_MM.min) || v > INSIDE_SEEN_MM.max) flags.push(`inside gap ${trimNum(v)} mm is outside the widths on your ${minSeen != null ? 'QU ' : ''}drawings (${minSeen ?? 24}–100 inside) — check it`);
   return { blocks, flags };
 }
 
@@ -171,6 +172,44 @@ function normaliseDwgNo(s) {
 }
 const hasRepeatSuffix = (s) => /-\s*[1-9]\s*$/.test(String(s || '').trim());
 
+
+// ── QU (owner, 2 Dec 2026) ───────────────────────────────────────────────────
+// PT-QU, "PT-QU-12U3Q-1Kw": a U of 12" whose bend is an oval loop 3" long (Q).
+// U = from the loop's outer end to the nipple's inner face ("A + G = 12\"");
+// Q = the loop's length. Only the PT-QU product; the Q is required.
+function parseQULabel(drawingNumber, productCode, fins = null) {
+  const pc = String(productCode || '').toUpperCase().replace(/[\s_]/g, '-');
+  if (!/^PT-?QU$/.test(pc)) return null;
+  if (fins) return { ok: false, reason: 'a finned QU (phase 2)' };
+  const up = String(drawingNumber || '').toUpperCase().replace(/[“”″]/g, '"');
+  const m = up.match(/(?:^|[-_\s])(\d+(?:\.\d+)?)\s*"?\s*U\s*(\d+(?:\.\d+)?)\s*"?\s*Q(?![A-Z0-9])/);
+  if (!m) return { ok: false, reason: 'a QU without both lengths ("12U3Q": the U and the Q) in the drawing number' };
+  const uIn = Number(m[1]), qIn = Number(m[2]);
+  if (!(uIn > 0 && uIn < 100) || !(qIn > 0 && qIn < 100)) return { ok: false, reason: `"${m[1]}U${m[2]}Q" is not inches (phase 2)` };
+  if (!(qIn < uIn)) return { ok: false, reason: `the Q (${m[2]}") is not shorter than the U (${m[1]}")` };
+  return { ok: true, kind: 'qu', uIn, qIn, label: `${m[1]}U${m[2]}Q` };
+}
+// Her QU sheets: 22 inside on 12U3Q and 6U3Q (roller 20), 24 on 13U4Q (roller 22).
+const QU_STANDARD = { 8: { insideMm: 22, outsideWidthMm: 38, rollerMm: 20, label: 'the QU standard on her 12U3Q / 6U3Q sheets' }, 11: null };
+// Total length = 2 × U + 2 × Q + 2 × the nipple's size, nothing for no nipple
+// (owner, 2 Dec 2026). Checked on her 13U4Q sheet (36.15" printed, 36.09" here).
+// The geo has what the U sheet's checks and tables read: the legs run from the
+// tube end to the loop's start (U − Q, + the nipple), the loop is drawn as a
+// stadium of length Q on the centreline.
+function totalLengthQU({ uIn, qIn, nippleMm = 0, diaMm, outsideWidthMm }) {
+  const Wstd = (QU_STANDARD[diaMm] || SHAPE_STANDARD[diaMm]).outsideWidthMm;
+  const W = outsideWidthMm || Wstd;
+  const nip = Number(nippleMm) > 0 ? Number(nippleMm) : 0;
+  const num = round(2 * uIn + 2 * qIn + (2 * nip) / IN, 2);
+  const cc = W - diaMm, rCL = cc / 2;
+  const clMm = num * IN;
+  const formula = `2 × ${trimNum(uIn)}" (U) + 2 × ${trimNum(qIn)}" (Q)` + (nip ? ` + 2 × ${trimNum(nip)} mm nipple (${trimNum(round((2 * nip) / IN, 2))}")` : '');
+  const straight = (uIn - qIn) * IN + nip;                  // tube end to the loop's start
+  const geo = { cc, rCL, straight, clMm, insideMm: W - 2 * diaMm, drawingTotalIn: Math.floor(num * 100 + 1e-9) / 100, qu: true };
+  return { str: trimNum(num), num, extraIn: 0, nippleExtraIn: 0, nippleThreadMm: 0, formula, mode: 'qu', drawnULengthMm: uIn * IN + nip, nominalULengthMm: uIn * IN, geo,
+    qu: { uIn, qIn, nippleMm: nip } };
+}
+
 // ── Plain-U label (phase 1) ──────────────────────────────────────────────────
 // "NNU" or "NN"U", decimals allowed, N under 100 — "18U" = 18 inches from the
 // end of the tube to the far end of the U (owner, 14 Nov 2026). nL (UL), nQ (QU),
@@ -187,6 +226,7 @@ function parseULabel(drawingNumber, productCode) {
   const pc = String(productCode || '').toUpperCase().replace(/[\s_]/g, '-');
   const up = dn.toUpperCase();
   const out = (reason) => ({ ok: false, reason });
+  { const qu = parseQULabel(drawingNumber, productCode, fins); if (qu) return qu; }
   if (/(^|-)PT-?(QU|QUL|UL|ULTYPE)\b/.test(pc) || /PT[-_]?(QUL?|UL)(TYPE)?[-_]/.test(up)) return out('UL / QU family (phase 2)');
   if (pc && !/^PT-?UTYPE/.test(pc)) return out(`product ${productCode} is not a plain U type`);
   if (/BANK/.test(up)) return out('Bank heater (phase 2)');
@@ -908,7 +948,7 @@ function snapshotDiff(a, b, prefix = '') {
 }
 
 module.exports = {
-  IN, round, trimNum, SHAPE_STANDARD, PHASE1_DIAMETERS, normaliseDwgNo, hasRepeatSuffix, parseULabel,
+  IN, round, trimNum, SHAPE_STANDARD, PHASE1_DIAMETERS, normaliseDwgNo, hasRepeatSuffix, parseULabel, parseQULabel, totalLengthQU, QU_STANDARD,
   OPENING_MM, ROLLER_TOL_MM, DEFAULT_ROLLERS, DEFAULT_ROLLERS_SOURCE, INSIDE_SEEN_MM, validateRollers, pickRoller,
   gapToMm, readDwgGap, readRemarkGaps, insideDefault, insideChecks, WIDE_U_TOTAL, widthHistoryFlag, shortDwg,
   normaliseRemark, parseRemark, listShape, setFromList, fittingSetFor, SET_LABEL, FITTING_ORDER, RULED_SETS,

@@ -439,6 +439,7 @@ function renderUTypeSheet(spec) {
     const w = K.textWidth(str, size, weight), x1 = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
     noteBox(x1, y - 0.72 * size, x1 + w, y + 0.2 * size);
   };
+  const elevStart = out.length;
   out.push(K.viewTitle(150, 32, `ELEVATION (SCALE 1:${scaleN})`, broken ? 'Terminal end on the left · as bent · legs broken, true length dimensioned' : 'Terminal end on the left · as bent'));
   const uPath = `M${K.f(X0)},${K.f(yT)} L${K.f(Xb)},${K.f(yT)} A${K.f(half)},${K.f(half)} 0 0 1 ${K.f(Xb)},${K.f(yB)} L${K.f(X0)},${K.f(yB)}`;
   // Brackets on the elevation, as her bracket drawing's top view (BKT-FMH-H788 /
@@ -827,6 +828,71 @@ function renderUTypeSheet(spec) {
   if (ringFits && (FN || BR)) out.push(K.leader(X0 - 6 - 15.5 * 0.84, Yc + 15.5 * Math.sqrt(1 - 0.84 ** 2), X0 - 22, yDD, ddTxt, { size: 2.4, color: C.blue, side: 'right' }));
   else if (ringFits) out.push(K.leader(X0 - 6 + 15.5 * Math.cos(0.95), Yc + 15.5 * Math.sin(0.95), X0 + 20, yDD, ddTxt, { size: 2.4, color: C.blue }));
   else out.push(K.leader(X0 - 6 - 15.5 * 0.84, Yc + ringRy * Math.sqrt(1 - 0.84 ** 2), X0 - 22, yDD, ddTxt, { size: 2.4, color: C.blue, side: 'right' }));
+
+  // ── QU: the elevation replaced by her 12U3Q sheet's top view and side view (owner, 2 Dec 2026) ──
+  // The bend is an oval loop Q long: the tube goes round it once, the two legs
+  // leaving from its far end and crossing over each other (the side view shows
+  // the legs one above the other). U = the loop's outer end to the nipple's
+  // inner face; the nipple sits on each tube end, its thread out at the end.
+  if (spec.qu) {
+    out.length = elevStart;
+    const qu = spec.qu;
+    const uMm = qu.uIn * 25.4, qMm = qu.qIn * 25.4, nipMm = Number(qu.nippleMm) || 0;
+    const dq = Number(tube.diaMm), ccQ = geo.cc, rC = ccQ / 2, woutQ = ccQ + dq, insQ = woutQ - 2 * dq;
+    const extentMm = nipMm + uMm;
+    let nQ = 20;
+    for (const n of [2, 3, 4, 5, 6, 8, 10, 12, 15, 20]) if (extentMm / n <= 215) { nQ = n; break; }
+    const sq = 1 / nQ, xT = 36, xN = xT + nipMm * sq, xO = xT + extentMm * sq, xL = xO - qMm * sq;
+    const yC = 63, Rq = (woutQ / 2) * sq, R2 = (insQ / 2) * sq, rq = rC * sq, dpp = dq * sq;
+    const nipH = sz.nipple ? sz.nipple.h : 18;
+    const czQ = Math.min(card.coldZoneBigIn * 25.4 * sq, Math.max(0, xL - xT));
+    out.push(K.viewTitle(150, 32, `TOP VIEW AND SIDE VIEW (SCALE 1:${nQ})`, 'Terminal end on the left · the loop (Q) as on her 12U3Q sheet · TO CONFIRM'));
+    // legs, top view: cold zone from the terminal end, then heated, up to the loop
+    for (const sy of [-1, 1]) {
+      const y = yC + sy * rq - dpp / 2;
+      out.push(K.rect(xT, y, Math.max(0, xL + Rq - xT), dpp, { fill: C.heated, stroke: C.sheath, sw: 0.3 }));
+      out.push(K.rect(xT, y, czQ, dpp, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
+    }
+    // the loop: outside outline, inside outline, the tube's centreline
+    const stad = (x1, x2, R) => `M${K.f(x1 + R)},${K.f(yC - R)} L${K.f(x2 - R)},${K.f(yC - R)} A${K.f(R)},${K.f(R)} 0 0 1 ${K.f(x2 - R)},${K.f(yC + R)} L${K.f(x1 + R)},${K.f(yC + R)} A${K.f(R)},${K.f(R)} 0 0 1 ${K.f(x1 + R)},${K.f(yC - R)} Z`;
+    out.push(K.path(stad(xL, xO, Rq), { fill: C.heated, stroke: C.sheath, sw: 0.3 }));
+    out.push(K.path(stad(xL + dpp, xO - dpp, R2), { fill: '#fff', stroke: C.sheath, sw: 0.3 }));
+    out.push(K.path(stad(xL + dpp / 2, xO - dpp / 2, rq), { fill: 'none', stroke: '#8a8a8a', sw: 0.18 }));
+    // the nipple on each tube end (its set is drawn in Detail D) and the pins
+    for (const sy of [-1, 1]) {
+      const y = yC + sy * rq;
+      if (nipMm > 0) out.push(K.rect(xT, y - (nipH * sq) / 2, nipMm * sq, nipH * sq, { fill: C.brass, stroke: '#333', sw: 0.25 }));
+      out.push(K.rect(xT - 25.4 * sq, y - (pinDia * sq) / 2, 25.4 * sq, pinDia * sq, { fill: C.pin, stroke: '#444', sw: 0.2 }));
+    }
+    // dimensions above: U, Q
+    const yU = yC - Rq - 11, yQ = yC - Rq - 5;
+    out.push(K.dimH(xN, xO, yU, `${n1(uMm)} (${String(qu.uIn)}") U — LOOP'S OUTER END TO THE NIPPLE'S INNER FACE`, { fromY1: yC - rq - nipH * sq / 2, fromY2: yC - Rq, size: 2.5 }));
+    out.push(K.dimH(xL, xO, yQ, `${n1(qMm)} (${String(qu.qIn)}") Q — THE LOOP`, { fromY1: yC - Rq, fromY2: yC - Rq, size: 2.5 }));
+    // widths: outside right of the loop, inside between the legs
+    out.push(K.dimV(yC - Rq, yC + Rq, xO + 5, `${fmt(woutQ)} OUTSIDE`, { fromX1: xO, fromX2: xO, size: 2.5 }));
+    out.push(K.dimV(yC - R2, yC + R2, Math.max(xT + 8, xL - 6), `${fmt(insQ)} INSIDE`, { size: 2.3 }));
+    // below: the nipple, the pin out
+    const yB1 = yC + Rq + 6;
+    if (nipMm > 0) out.push(K.dimH(xT, xN, yB1, `${n1(nipMm)} NIPPLE`, { fromY1: yC + rq + nipH * sq / 2, fromY2: yC + rq + nipH * sq / 2, above: false, size: 2.3 }));
+    out.push(K.dimH(xT - 25.4 * sq, xT, yB1 + 6, '25.4 (1") PIN OUT', { fromY2: yC + rq + (pinDia * sq) / 2, above: false, size: 2.3 }));
+    // the terminal end ring, as on the plain U: both ends and their fittings
+    const ringRyQ = rq + Math.max(nipH * sq / 2, (pinDia * sq) / 2) + 2.75;
+    out.push(K.ellipse(xT - 6, yC, 15.5, ringRyQ, { stroke: C.blue, sw: 0.3, dash: '1.6 0.9' }));
+    out.push(K.text(xT - 6, yC - ringRyQ - 1, 'D', { size: 3.3, weight: 700, color: C.blue, anchor: 'middle' }));
+    // side view: the legs one above the other, the loop's far end
+    const yS = 106, dS = dpp;
+    out.push(K.text(xT, yS - dS - 6.5, 'SIDE VIEW', { size: 2.3, weight: 700, color: '#555' }));
+    for (const k of [0, 1]) {
+      const y = yS - dS + k * dS;
+      out.push(K.rect(xT, y, xO - xT, dS, { fill: C.heated, stroke: C.sheath, sw: 0.3, rx: dS / 2 }));
+      out.push(K.rect(xT, y, czQ, dS, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
+    }
+    if (nipMm > 0) out.push(K.rect(xT, yS - (nipH * sq) / 2, nipMm * sq, nipH * sq, { fill: C.brass, stroke: '#333', sw: 0.25 }));
+    out.push(K.line(xL, yS - dS - 4, xL, yS + dS + 3, { w: 0.2, color: C.blue, dash: '1.2 0.8' }));
+    out.push(K.line(xO, yS - dS - 4, xO, yS + dS + 3, { w: 0.2, color: C.blue, dash: '1.2 0.8' }));
+    out.push(K.text((xL + xO) / 2, yS + dS + 6.5, `LOOP ${fmt(qu.qIn)}"`, { size: 2.2, anchor: 'middle', color: C.blue }));
+    out.push(K.leader(xT - 6 - 15.5 * 0.84, yC + ringRyQ * Math.sqrt(1 - 0.84 ** 2), xT - 22, 125, 'TERMINAL END AND FITTING ORDER — SEE DETAIL D', { size: 2.4, color: C.blue, side: 'right' }));
+  }
 
   // ── Detail D: terminal end, one leg, scale 2:1 (3:2 with a nipple) ──
   // A nipple is too big for 2:1: 3:2 for M12, 5:4 for M16.
