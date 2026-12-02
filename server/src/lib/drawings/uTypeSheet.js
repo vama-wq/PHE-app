@@ -847,28 +847,23 @@ function renderUTypeSheet(spec) {
     const nipH = sz.nipple ? sz.nipple.h : 18;
     const czQ = Math.min(card.coldZoneBigIn * 25.4 * sq, Math.max(0, xL - xT));
     out.push(K.viewTitle(150, 32, `TOP VIEW AND SIDE VIEW (SCALE 1:${nQ})`, 'Terminal end on the left · the loop (Q) as on her 12U3Q sheet · TO CONFIRM'));
-    // The loop, as a straight tube folds into it (owner, 2 Dec 2026: "one leg of
-    // the U would be above the Q and the other below, if you bend a straight tube
-    // only that is how the shape will come"): one tube, three half-turns — the top
-    // leg runs to the far end and turns back (arc A) along the bottom lane to the
-    // near cap, turns (cap) and runs back along the top lane to the far end,
-    // turns again (arc B, raised half a tube) and returns as the bottom leg. The
-    // two folded runs are the Q, twice: total = 2 U + 2 Q. The top leg lies over
-    // the folds, the bottom leg under them. Centrelines: lanes at ±rC.
-    const ccP = rq, hd = (dq / 2) * sq;                       // lane offset from the middle; half a tube
-    const xcU = xO - rq - dpp / 2;                            // centre of the far arcs
-    const xcR = xcU - Math.max(0, qMm - woutQ) * sq;          // centre of the near cap
-    const tubePath = (d, fill = C.heated) => K.path(d, { fill: 'none', stroke: C.sheath, sw: dpp + 0.6 }) + K.path(d, { fill: 'none', stroke: fill, sw: dpp });
-    const f = K.f, arc = (r, x, y) => `A${f(r)},${f(r)} 0 0 1 ${f(x)},${f(y)}`;
+    // The loop (owner, 2 Dec 2026): the U legs are straight and in line, side by
+    // side in one plane, and turn round a plain U arc at the far end; the Q is a
+    // second layer folded over that end — an oval as on her 12U3Q sheet, its
+    // sides slanting by half a tube, its near cap round toward the terminals.
+    // "One leg of U would be above the Q and the other below": the bottom leg is
+    // drawn under the Q, the top leg over it. Only the Q is two tubes thick (the
+    // side view). Centrelines: legs at ±rC, arcs of radius rC.
+    const ccP = rq, hd = (dq / 2) * sq;
+    const xcU = xO - rq - dpp / 2;                            // centre of the far U arc
+    const xcR = xcU - Math.max(0, qMm - woutQ) * sq;          // centre of the Q's near cap
+    const tubePath = (d) => K.path(d, { fill: 'none', stroke: C.sheath, sw: dpp + 0.6 }) + K.path(d, { fill: 'none', stroke: C.heated, sw: dpp });
+    const f = K.f, arc = (x, y) => `A${f(ccP)},${f(ccP)} 0 0 1 ${f(x)},${f(y)}`;
     const legTop = `M${f(xT)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP)}`;
-    const arcA = `M${f(xcU)},${f(yC - ccP)} ${arc(ccP, xcU, yC + ccP)}`;
-    const band1 = `M${f(xcU)},${f(yC + ccP)} L${f(xcR)},${f(yC + ccP)}`;
-    const cap = `M${f(xcR)},${f(yC + ccP)} ${arc(ccP, xcR, yC - ccP)}`;
-    const band2 = `M${f(xcR)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP - hd)}`;
-    const arcB = `M${f(xcU)},${f(yC - ccP - hd)} ${arc(ccP, xcU, yC + ccP - hd)}`;
-    const legBot = `M${f(xcU)},${f(yC + ccP - hd)} L${f(xcR)},${f(yC + ccP)} L${f(xT)},${f(yC + ccP)}`;
-    // under to over: the bottom leg, the folds, the top leg
-    for (const d of [legBot, band1, cap, arcA, band2, arcB, legTop]) out.push(tubePath(d));
+    const legBot = `M${f(xT)},${f(yC + ccP)} L${f(xcU)},${f(yC + ccP)}`;
+    const uArc = `M${f(xcU)},${f(yC - ccP)} ${arc(xcU, yC + ccP)}`;
+    const qRing = `M${f(xcR)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP - hd)} ${arc(xcU, yC - hd + ccP)} L${f(xcR)},${f(yC + ccP)} ${arc(xcR, yC - ccP)} Z`;
+    for (const d of [legBot, qRing, uArc, legTop]) out.push(tubePath(d));
     for (const sy of [-1, 1]) out.push(K.rect(xT, yC + sy * ccP - dpp / 2, czQ, dpp, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
     // the nipple on each tube end (its set is drawn in Detail D) and the pins
     for (const sy of [-1, 1]) {
@@ -891,14 +886,13 @@ function renderUTypeSheet(spec) {
     const ringRyQ = rq + Math.max(nipH * sq / 2, (pinDia * sq) / 2) + 2.75;
     out.push(K.ellipse(xT - 6, yC, 15.5, ringRyQ, { stroke: C.blue, sw: 0.3, dash: '1.6 0.9' }));
     out.push(K.text(xT - 6, yC - ringRyQ - 1, 'D', { size: 3.3, weight: 700, color: C.blue, anchor: 'middle' }));
-    // side view: the legs one above the other, the loop's far end
+    // side view: the two legs lie side by side, so they show as one tube; only
+    // over the Q is the tube two thick (owner, 2 Dec 2026).
     const yS = 106, dS = dpp;
     out.push(K.text(xT, yS - dS - 6.5, 'SIDE VIEW', { size: 2.3, weight: 700, color: '#555' }));
-    for (const k of [0, 1]) {
-      const y = yS - dS + k * dS;
-      out.push(K.rect(xT, y, xO - xT, dS, { fill: C.heated, stroke: C.sheath, sw: 0.3, rx: dS / 2 }));
-      out.push(K.rect(xT, y, czQ, dS, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
-    }
+    out.push(K.rect(xT, yS - dS / 2, xO - xT, dS, { fill: C.heated, stroke: C.sheath, sw: 0.3, rx: dS / 2 }));
+    out.push(K.rect(xT, yS - dS / 2, czQ, dS, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
+    out.push(K.rect(xL, yS - dS * 1.5, xO - xL, dS, { fill: C.heated, stroke: C.sheath, sw: 0.3, rx: dS / 2 }));
     if (nipMm > 0) out.push(K.rect(xT, yS - (nipH * sq) / 2, nipMm * sq, nipH * sq, { fill: C.brass, stroke: '#333', sw: 0.25 }));
     out.push(K.line(xL, yS - dS - 4, xL, yS + dS + 3, { w: 0.2, color: C.blue, dash: '1.2 0.8' }));
     out.push(K.line(xO, yS - dS - 4, xO, yS + dS + 3, { w: 0.2, color: C.blue, dash: '1.2 0.8' }));
