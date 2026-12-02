@@ -294,6 +294,198 @@
       "material": "FIBRE",
       "source": "her item drawing 'M16 FIBER WASHER - RED' 08.01.2026 (drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 25.4, ID 16.1, 1.5 thick"
     },
+    "IWS-FIB-M12-GR": {
+      "kind": "nipwasher",
+      "thread": "M12",
+      "odMm": 22.2,
+      "idMm": 12.3,
+      "lenMm": 3.2,
+      "material": "FIBRE",
+      "source": "her item drawing 'M12 FIBER WASHER - GREEN' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 22.2, ID 12.3, 3.2 thick"
+    },
+    "IWS-FIB-M12-RD": {
+      "kind": "nipwasher",
+      "thread": "M12",
+      "odMm": 21.1,
+      "idMm": 12.0,
+      "lenMm": 1.5,
+      "material": "FIBRE",
+      "source": "her item drawing 'M12 FIBER WASHER - RED' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 21.1, ID 12.0, 1.5 thick"
+    },
+    "IWS-FIB-M14-RD": {
+      "kind": "nipwasher",
+      "thread": "M14",
+      "odMm": 21.0,
+      "idMm": 13.8,
+      "lenMm": 1.7,
+      "material": "FIBRE",
+      "source": "her item drawing 'M14 FIBER WASHER - RED' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 21.0, ID 13.8, 1.7 thick"
+    },
+    "IWS-FIB-M16-GR": {
+      "kind": "nipwasher",
+      "thread": "M16",
+      "odMm": 26.0,
+      "idMm": 16.2,
+      "lenMm": 3.0,
+      "material": "FIBRE",
+      "source": "her item drawing 'M16 FIBER WASHER - GREEN' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 26.0, ID 16.2, 3.0 thick (the sheet title says RED, its drawing no. says GREEN)"
+    },
+    "IWS-SIL-M12-RD": {
+      "kind": "nipwasher",
+      "thread": "M12",
+      "odMm": 19.1,
+      "idMm": 12.1,
+      "lenMm": 2.4,
+      "material": "SILICONE",
+      "source": "her item drawing 'M12 SILICON WASHER - RED' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 19.1, ID 12.1, 2.4 thick"
+    },
+    "IWS-SIL-M12-WH": {
+      "kind": "nipwasher",
+      "thread": "M12",
+      "odMm": 19.6,
+      "idMm": 12.1,
+      "lenMm": 2.4,
+      "material": "SILICONE",
+      "source": "her item drawing 'M12 SILICONE WASHER - WHITE' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 19.6, ID 12.1, 2.4 thick"
+    },
+    "IWS-SIL-M14-RD": {
+      "kind": "nipwasher",
+      "thread": "M14",
+      "odMm": 21.5,
+      "idMm": 14.5,
+      "lenMm": 2.4,
+      "material": "SILICONE",
+      "source": "her item drawing 'M14 SILICONE WASHER - RED' (02.06.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 21.5, ID 14.5, 2.4 thick"
+    },
+    "IWS-SIL-M16-RD": {
+      "kind": "nipwasher",
+      "thread": "M16",
+      "odMm": 24.7,
+      "idMm": 16.3,
+      "lenMm": 2.3,
+      "material": "SILICONE",
+      "source": "her item drawing 'M16 SILICONE WASHER - RED' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 24.7, ID 16.3, 2.3 thick"
+    },
+    "IWS-SIL-M16-WH": {
+      "kind": "nipwasher",
+      "thread": "M16",
+      "odMm": 24.7,
+      "idMm": 16.2,
+      "lenMm": 2.4,
+      "material": "SILICONE",
+      "source": "her item drawing 'M16 SILICON WASHER - WHITE' (13.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 24.7, ID 16.2, 2.4 thick"
+    },
+    "IWS-SIL-M16-WH-VME": {
+      "kind": "nipwasher",
+      "thread": "M16",
+      "odMm": 24.7,
+      "idMm": 16.2,
+      "lenMm": 2.4,
+      "material": "SILICONE",
+      "source": "her item drawing 'M16 SILICON WASHER - WHITE (same drawing as IWS-SIL-M16-WH)' (13.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 24.7, ID 16.2, 2.4 thick"
+    },
+    "IWS-TEF-M12": {
+      "kind": "nipwasher",
+      "thread": "M12",
+      "odMm": 23.4,
+      "idMm": 12.1,
+      "lenMm": 2.0,
+      "material": "TEFLON",
+      "source": "her item drawing 'M12 TEFLON WASHER - WHITE' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 23.4, ID 12.1, 2.0 thick (side view prints the bore as 12.2)"
+    },
+    "IWS-TEF-M16": {
+      "kind": "nipwasher",
+      "thread": "M16",
+      "odMm": 23.3,
+      "idMm": 16.6,
+      "lenMm": 2.0,
+      "material": "TEFLON",
+      "source": "her item drawing 'M16 TEFLON WASHER - WHITE' (08.01.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 23.3, ID 16.6, 2.0 thick"
+    },
+    "NIP-BR-M12-HEX-WG": {
+      "kind": "nipple",
+      "thread": "M12",
+      "lenMm": 35.5,
+      "idMm": 8.2,
+      "headOdMm": 18.0,
+      "headLenMm": 14.4,
+      "collarOdMm": 11.9,
+      "collarLenMm": 9.4,
+      "spigotOdMm": 11.9,
+      "spigotLenMm": 21.1,
+      "material": "BRASS",
+      "source": "her item drawing 'M12 HEX NIPPLE HIGH LENGTH' (13.07.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: hex 18.0 x 5.0 + plain collar Ø11.9 x 9.4 on its far face (head 14.4 long), M12 thread Ø11.9 x 21.1, bore Ø8.2, no groove"
+    },
+    "NIP-BR-M12-ROUND": {
+      "kind": "nipple",
+      "thread": "M12",
+      "lenMm": 26,
+      "idMm": 8.1,
+      "headOdMm": 20,
+      "headLenMm": 11,
+      "collarOdMm": 13,
+      "collarLenMm": 8,
+      "spigotOdMm": 11.9,
+      "spigotLenMm": 15,
+      "material": "BRASS",
+      "source": "her item drawing 'M12 - ROUND NIPPLE' (13.07.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: flange Ø20 x 3 + collar Ø13 x 8 (head 11 long), M12 thread Ø11.9 x 15, bore Ø8.10"
+    },
+    "NIP-MS-M12": {
+      "kind": "nipple",
+      "thread": "M12",
+      "lenMm": 20.6,
+      "idMm": 8.0,
+      "headOdMm": 22,
+      "headLenMm": 8.6,
+      "collarOdMm": 13,
+      "collarLenMm": 4.9,
+      "spigotOdMm": 11.9,
+      "spigotLenMm": 12,
+      "material": "MS",
+      "source": "her item drawing 'M12 ROUND NIPPLE - MS' (12.06.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: flange Ø22 x 3.7 + collar Ø13 x 4.9 (head 8.6 long), M12 thread Ø11.9 x 12, bore Ø8.0"
+    },
+    "NIP-BR-M16-HEX-LONG": {
+      "kind": "nipple",
+      "thread": "M16",
+      "lenMm": 65,
+      "idMm": 11.1,
+      "headOdMm": 24.09,
+      "headLenMm": 9,
+      "spigotOdMm": 16,
+      "spigotLenMm": 56,
+      "material": "BRASS",
+      "source": "her item drawing 'M16 HEX NIPPLE LONG' (2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: hex 24.09 x 9, M16 thread (Ø16 nominal) to 65 overall, bore Ø11.10"
+    },
+    "NIP-SHIV": {
+      "kind": "nipple",
+      "thread": "M14",
+      "lenMm": 22.4,
+      "idMm": 8.6,
+      "headOdMm": 18.2,
+      "headLenMm": 5.4,
+      "spigotOdMm": 14,
+      "spigotLenMm": 17,
+      "material": "BRASS",
+      "source": "her item drawing 'SHIV - M14' (26.06.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: hex 18.2 x 5.4, M14 thread (Ø14 nominal) x 17.0, bore Ø8.6; its nut 18.1 x 5.4, bore 12.7"
+    },
+    "NIP-MS-M12-N": {
+      "kind": "nipnut",
+      "thread": "M12",
+      "odMm": 22.1,
+      "idMm": 10.7,
+      "lenMm": 4.7,
+      "material": "MS",
+      "source": "her item drawing 'M12 NUT - MS' (12.06.2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: hex 22.1 across flats, 4.7 thick, bore Ø10.7"
+    },
+    "NIP-BR-M16-HEX-LONG-NUT": {
+      "kind": "nipnut",
+      "thread": "M16",
+      "odMm": 24.0,
+      "idMm": 14.42,
+      "lenMm": 13.0,
+      "material": "BRASS",
+      "source": "her item drawing 'M16 HEX NUT LONG' (2026, drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: hex 24.00 across flats, 13.00 thick, bore Ø14.42"
+    },
     "NIP-BR-M16-ROUND": {
       "kind": "nipple",
       "thread": "M16",
