@@ -846,24 +846,26 @@ function renderUTypeSheet(spec) {
     const yC = 63, Rq = (woutQ / 2) * sq, R2 = (insQ / 2) * sq, rq = rC * sq, dpp = dq * sq;
     const nipH = sz.nipple ? sz.nipple.h : 18;
     const czQ = Math.min(card.coldZoneBigIn * 25.4 * sq, Math.max(0, xL - xT));
-    out.push(K.viewTitle(150, 32, `TOP VIEW AND SIDE VIEW (SCALE 1:${nQ})`, 'Terminal end on the left · the loop (Q) as on her 12U3Q sheet · TO CONFIRM'));
+    out.push(K.viewTitle(150, 32, `TOP VIEW (SCALE 1:${nQ})`, 'Terminal end on the left · the loop (Q) as on her 12U3Q sheet · TO CONFIRM'));
     // The loop (owner, 2 Dec 2026): the U legs are straight and in line, side by
     // side in one plane, and turn round a plain U arc at the far end; the Q is a
-    // second layer folded over that end — an oval as on her 12U3Q sheet, its
-    // sides slanting by half a tube, its near cap round toward the terminals.
+    // second layer folded over that end, its near cap round toward the terminals.
     // "One leg of U would be above the Q and the other below": the bottom leg is
     // drawn under the Q, the top leg over it. Only the Q is two tubes thick (the
     // side view). Centrelines: legs at ±rC, arcs of radius rC.
-    const ccP = rq, hd = (dq / 2) * sq;
+    const ccP = rq;
     const xcU = xO - rq - dpp / 2;                            // centre of the far U arc
     const xcR = xcU - Math.max(0, qMm - woutQ) * sq;          // centre of the Q's near cap
     const tubePath = (d) => K.path(d, { fill: 'none', stroke: C.sheath, sw: dpp + 0.6 }) + K.path(d, { fill: 'none', stroke: C.heated, sw: dpp });
     const f = K.f, arc = (x, y) => `A${f(ccP)},${f(ccP)} 0 0 1 ${f(x)},${f(y)}`;
-    const legTop = `M${f(xT)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP)}`;
     const legBot = `M${f(xT)},${f(yC + ccP)} L${f(xcU)},${f(yC + ccP)}`;
-    const uArc = `M${f(xcU)},${f(yC - ccP)} ${arc(xcU, yC + ccP)}`;
-    const qRing = `M${f(xcR)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP - hd)} ${arc(xcU, yC - hd + ccP)} L${f(xcR)},${f(yC + ccP)} ${arc(xcR, yC - ccP)} Z`;
-    for (const d of [legBot, qRing, uArc, legTop]) out.push(tubePath(d));
+    // Aligned (owner, 2 Dec 2026: "this is still not aligning"): the Q's sides lie
+    // on the legs' lines and its far arc on the U arc; only its near cap shows.
+    const qRing = `M${f(xcR)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP)} ${arc(xcU, yC + ccP)} L${f(xcR)},${f(yC + ccP)} ${arc(xcR, yC - ccP)} Z`;
+    // The top leg, its U arc and the run back to the Q's cap are one tube on top
+    // (no seam where the leg meets the arc); the bottom leg and the Q lie under.
+    const topRun = `M${f(xT)},${f(yC - ccP)} L${f(xcU)},${f(yC - ccP)} ${arc(xcU, yC + ccP)} L${f(xcR)},${f(yC + ccP)}`;
+    for (const d of [legBot, qRing, topRun]) out.push(tubePath(d));
     for (const sy of [-1, 1]) out.push(K.rect(xT, yC + sy * ccP - dpp / 2, czQ, dpp, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
     // the nipple on each tube end (its set is drawn in Detail D) and the pins
     for (const sy of [-1, 1]) {
@@ -886,17 +888,7 @@ function renderUTypeSheet(spec) {
     const ringRyQ = rq + Math.max(nipH * sq / 2, (pinDia * sq) / 2) + 2.75;
     out.push(K.ellipse(xT - 6, yC, 15.5, ringRyQ, { stroke: C.blue, sw: 0.3, dash: '1.6 0.9' }));
     out.push(K.text(xT - 6, yC - ringRyQ - 1, 'D', { size: 3.3, weight: 700, color: C.blue, anchor: 'middle' }));
-    // side view: the two legs lie side by side, so they show as one tube; only
-    // over the Q is the tube two thick (owner, 2 Dec 2026).
-    const yS = 106, dS = dpp;
-    out.push(K.text(xT, yS - dS - 6.5, 'SIDE VIEW', { size: 2.3, weight: 700, color: '#555' }));
-    out.push(K.rect(xT, yS - dS / 2, xO - xT, dS, { fill: C.heated, stroke: C.sheath, sw: 0.3, rx: dS / 2 }));
-    out.push(K.rect(xT, yS - dS / 2, czQ, dS, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
-    out.push(K.rect(xL, yS - dS * 1.5, xO - xL, dS, { fill: C.heated, stroke: C.sheath, sw: 0.3, rx: dS / 2 }));
-    if (nipMm > 0) out.push(K.rect(xT, yS - (nipH * sq) / 2, nipMm * sq, nipH * sq, { fill: C.brass, stroke: '#333', sw: 0.25 }));
-    out.push(K.line(xL, yS - dS - 4, xL, yS + dS + 3, { w: 0.2, color: C.blue, dash: '1.2 0.8' }));
-    out.push(K.line(xO, yS - dS - 4, xO, yS + dS + 3, { w: 0.2, color: C.blue, dash: '1.2 0.8' }));
-    out.push(K.text((xL + xO) / 2, yS + dS + 6.5, `LOOP ${fmt(qu.qIn)}"`, { size: 2.2, anchor: 'middle', color: C.blue }));
+    // No side view on a QU (owner, 2 Dec 2026: "remove the side view for this one").
     out.push(K.leader(xT - 6 - 15.5 * 0.84, yC + ringRyQ * Math.sqrt(1 - 0.84 ** 2), xT - 22, 125, 'TERMINAL END AND FITTING ORDER — SEE DETAIL D', { size: 2.4, color: C.blue, side: 'right' }));
   }
 
