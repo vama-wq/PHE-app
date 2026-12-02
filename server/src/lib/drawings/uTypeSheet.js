@@ -178,6 +178,10 @@ function renderUTypeSheet(spec) {
       const headT = hLen || g.t;
       const threadT = num(t.spigotLenMm) || (len && len > headT ? len - headT : g.threadT);
       sz.nipple = { t: headT, h: hOd || Math.max(g.h, (thOd || 0) + 2), threadT, threadH: thOd || g.threadH };
+      // A round nipple's head is a flange with a collar on its outer face
+      // (M16 ROUND NIPPLE: flange Ø25 × 3 + collar Ø16 × 8): drawn stepped.
+      const cOd = num(t.collarOdMm), cLen = num(t.collarLenMm);
+      if (cOd && cLen && cLen < headT && cOd < sz.nipple.h) sz.nipple.collar = { t: cLen, h: cOd };
     }
   }
   // The ESB is the ceramic bead (owner, 16 Nov 2026). ESB-08 / ESB-11 are plain
@@ -243,10 +247,21 @@ function renderUTypeSheet(spec) {
       return o.join('');
     }
     if (role === 'nipple') {
-      const hx = x + p.t * sc, tw = Math.min(p.threadT * sc, Math.max(0, xMax - hx));
-      o.push(K.rect(hx, y - (p.threadH * sc) / 2, tw, p.threadH * sc, { fill: C.brass, stroke: '#6b5520', sw }));
-      if (sc >= 1) for (let xx = hx + 0.6; xx < hx + tw - 0.6; xx += 1.3) o.push(K.line(xx, y - (p.threadH * sc) / 2, xx + 0.8, y + (p.threadH * sc) / 2, { w: 0.12, color: '#8a6d1f' }));
-      o.push(K.rect(x, y - (p.h * sc) / 2, p.t * sc, p.h * sc, { fill: C.brass, stroke: '#333', sw }));
+      // The thread points out toward the terminal pin (left), the head sits
+      // on the tube side of it (owner, 2 Dec 2026: "the thread would be on the
+      // other side, that towards the terminal pin"). A thread longer than the
+      // view is cut at its break; the head, past the break, is then not drawn.
+      const hx = x + p.threadT * sc, tw = Math.min(p.threadT * sc, Math.max(0, xMax - x));
+      o.push(K.rect(x, y - (p.threadH * sc) / 2, tw, p.threadH * sc, { fill: C.brass, stroke: '#6b5520', sw }));
+      if (sc >= 1) for (let xx = x + 0.6; xx < x + tw - 0.6; xx += 1.3) o.push(K.line(xx, y - (p.threadH * sc) / 2, xx + 0.8, y + (p.threadH * sc) / 2, { w: 0.12, color: '#8a6d1f' }));
+      if (hx + p.t * sc > xMax + 0.01) return o.join('');
+      if (p.collar) {
+        // flange against the thread, the collar on its far (tube-side) face
+        o.push(K.rect(hx, y - (p.h * sc) / 2, (p.t - p.collar.t) * sc, p.h * sc, { fill: C.brass, stroke: '#333', sw }));
+        o.push(K.rect(hx + (p.t - p.collar.t) * sc, y - (p.collar.h * sc) / 2, p.collar.t * sc, p.collar.h * sc, { fill: C.brass, stroke: '#333', sw }));
+      } else {
+        o.push(K.rect(hx, y - (p.h * sc) / 2, p.t * sc, p.h * sc, { fill: C.brass, stroke: '#333', sw }));
+      }
       return o.join('');
     }
     if (role === 'bracket') {
@@ -280,11 +295,29 @@ function renderUTypeSheet(spec) {
   const layoutTube = (xm, sc) => {
     const o = [];
     let cursor = xm + 3 * sc;
-    let nippleThreadStart = null;
     fit.tube.forEach((role, i) => {
       const p = sz[role] || { t: 2 };
       if (role === 'bracket') { const x = xm + 7 * sc; o.push({ role, x, mid: x + (p.t * sc) / 2 }); return; }
-      if (role === 'nipple') { o.push({ role, x: cursor, mid: cursor + (p.t * sc) / 2 }); nippleThreadStart = cursor + p.t * sc; cursor = nippleThreadStart + 2 * sc; return; }
+      if (role === 'nipple') {
+        // Thread out toward the terminal pin, head on the tube side (owner, 2 Dec
+        // 2026). The washers and nut sit on the thread, the nut outermost, the
+        // tank wall between the two washers.
+        o.push({ role, x: cursor, mid: cursor + (p.threadT * sc) / 2 });
+        let hc = cursor + 2 * sc;
+        const hw = fit.tube.slice(i + 1).reverse();
+        const nW = hw.filter(r => r === 'nipwasher').length;
+        let seenW = 0;
+        for (const r of hw) {
+          const q = sz[r] || { t: 2 };
+          if (r === 'nipwasher' && seenW === 1 && nW > 1) hc += 3 * sc;   // the tank wall
+          if (r === 'nipwasher') seenW++;
+          o.push({ role: r, x: hc, mid: hc + (q.t * sc) / 2 });
+          hc += q.t * sc;
+        }
+        cursor = hc;
+        return;
+      }
+      if (fit.tube.slice(0, i).includes('nipple')) return;   // placed with its nipple above
       if (role === 'nipwasher' && fit.tube.slice(0, i).includes('nipwasher')) cursor += 3 * sc;   // the tank wall
       o.push({ role, x: cursor, mid: cursor + (p.t * sc) / 2 });
       cursor += p.t * sc;

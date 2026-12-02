@@ -786,6 +786,15 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
     JSON.stringify([on11, m5on8]));
 }
 
+// 12c. The M16 ROUND nipple (NIP-BR-M16-ROUND) is drawn from its own item drawing, not the usual M16 size (owner, 2 Dec 2026, ORD-229-26): flange Ø25 + collar Ø16, head 11 long, Ø15.8 thread 20 long.
+{
+  const PSm = require(S + '/src/lib/drawings/partSizes.js');
+  const e = PSm.SEED['NIP-BR-M16-ROUND'];
+  ok('12c. M16 round nipple seed: kind nipple, flange 25 x (11 - 8 collar), collar 16 x 8, thread 15.8 x 20, length 31, bore 11',
+    !!e && PSm.kindOf('NIP-BR-M16-ROUND') === 'nipple' && e.headOdMm === 25 && e.headLenMm === 11 && e.collarOdMm === 16 && e.collarLenMm === 8
+      && e.spigotOdMm === 15.8 && e.spigotLenMm === 20 && e.lenMm === 31 && e.idMm === 11, JSON.stringify(e));
+}
+
 // 9e runs on a promise: the summary waits for it.
 setImmediate(() => setTimeout(() => {
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL PASS');
