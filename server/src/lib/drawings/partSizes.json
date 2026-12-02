@@ -285,6 +285,15 @@
       "material": "BRASS",
       "source": "inventory notes (16 Nov 2026)"
     },
+    "IWS-FIB-M16-RD": {
+      "kind": "nipwasher",
+      "thread": "M16",
+      "odMm": 25.4,
+      "idMm": 16.1,
+      "lenMm": 1.5,
+      "material": "FIBRE",
+      "source": "her item drawing 'M16 FIBER WASHER - RED' 08.01.2026 (drawn Ms. Gaya, checked Ms. Vama, approved Mr. Mitesh), read 2 Dec 2026: OD 25.4, ID 16.1, 1.5 thick"
+    },
     "NIP-BR-M16-ROUND": {
       "kind": "nipple",
       "thread": "M16",
