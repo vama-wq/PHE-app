@@ -158,8 +158,8 @@ const REMARKS = ['NUT WASHER + 2 CLAMPS', 'NUT WASHER+ 2 CLAMPS', 'M12 BRASS NIP
   ok('3l. a remark word no rule reads (lead wire, thermostat, flange, sleeve, earthing, buffing, urgent, a stray M6) is asked as "other words"; plain fitting remarks ask nothing',
     missU.length === 0 && noisy.length === 0, [...missU, ...noisy.map(t => `${t}: ${other(t)}`)].join('; '));
   const asked = REMARKS.filter(t => other(t)).map(t => `${t} → ${other(t)}`);
-  ok('3m. of her 56 U remark texts, exactly 5 have words no rule reads (urgent dispatch, buffing, "24U ABOVE", "TUBE 22MM", the "taken for 17U" note)',
-    asked.length === 5 && ['URGENT DISPATCH', 'BUFFING', '24U ABOVE', 'TUBE 22 MM', 'TAKEN FOR 17U ORDER AS NOS WAS LESS'].every(w => asked.some(a => a.endsWith(`→ ${w}`))), asked.join(' | '));
+  ok('3m. of her 56 U remark texts, exactly 4 have words no rule reads (urgent dispatch, buffing, "TUBE 22MM", the "taken for 17U" note); "24U ABOVE Nipple" is a rule since 2 Dec 2026',
+    asked.length === 4 && ['URGENT DISPATCH', 'BUFFING', 'TUBE 22 MM', 'TAKEN FOR 17U ORDER AS NOS WAS LESS'].every(w => asked.some(a => a.endsWith(`→ ${w}`))), asked.join(' | '));
   ok('3n. a bare large number before "cold zone" (30 COLD ZONE: inches or mm?) is asked, not dropped',
     R.parseRemark('30 cold zone, nut washer').instructions.some(i => i.kind === 'cold zone unit') && R.parseRemark('30 cold zone, nut washer').coldZoneIn == null);
   if (VERBOSE) for (const t of REMARKS) info(`${JSON.stringify(t)} → cz ${got[t].coldZoneIn ?? '-'} · set ${R.fittingSetFor(got[t], [], 1).set || '-'}${got[t].instructions.length ? ` · asks ${got[t].instructions.map(i => i.kind).join(', ')}` : ''}`);
@@ -793,6 +793,22 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
   ok('12c. M16 round nipple seed: kind nipple, flange 25 x (11 - 8 collar), collar 16 x 8, thread 15.8 x 20, length 31, bore 11',
     !!e && PSm.kindOf('NIP-BR-M16-ROUND') === 'nipple' && e.headOdMm === 25 && e.headLenMm === 11 && e.collarOdMm === 16 && e.collarLenMm === 8
       && e.spigotOdMm === 15.8 && e.spigotLenMm === 20 && e.lenMm === 31 && e.idMm === 11, JSON.stringify(e));
+}
+
+// 12d. "24U above Nipple" (owner, 2 Dec 2026): the U is counted from the nipple's hex, its thread past the hex is added on each leg.
+{
+  const A = (r) => R.parseRemark(r).aboveNipple;
+  const a1 = A('m16 brass nipple with ss finns- 24U above Nipple'), a2 = A('M12 BRASS NIPPLE / ABOVE NIPPLE LENGTH TO BE 9" LIKE LAST TIME'), a3 = A('M12 brass nipple'), a4 = A('24.5U ABOVE THE NIPPLE');
+  const m12 = R.totalLength({ uIn: 24, diaMm: 8, outsideWidthMm: null, nippleThreadMm: 15 });
+  const m16 = R.totalLength({ uIn: 24, diaMm: 11, outsideWidthMm: null, nippleThreadMm: 20.2 });
+  const plain = R.totalLength({ uIn: 24, diaMm: 11, outsideWidthMm: null });
+  const PSm = require(S + '/src/lib/drawings/partSizes.js').SEED;
+  ok('12d. above nipple: remark read (24U above Nipple → 24; "ABOVE NIPPLE LENGTH TO BE 9\"" → 9; plain nipple remark → none); 24U + M12 hex thread 15 mm = 49.18", + M16 hex thread 20.2 mm = 49.59", plain 24U = 48" unchanged; the words are read, not "other"',
+    a1 && a1.uIn === 24 && a2 && a2.uIn === 9 && a3 === null && a4 && a4.uIn === 24.5
+      && m12.str === '49.18' && m12.nippleExtraIn === 1.18 && m12.extraIn === 0 && m16.str === '49.59' && plain.str === '48' && plain.nippleExtraIn === 0
+      && !R.parseRemark('m16 brass nipple with ss finns- 24U above Nipple').instructions.some(i => i.kind === 'other')
+      && PSm['NIP-BR-M12-HEX'].spigotLenMm === 15 && PSm['NIP-BR-M16-HEX'].spigotLenMm === 20.2 && PSm['NIP-BR-M16-ROUND'].spigotLenMm === 20,
+    JSON.stringify([a1, a2, a3, m12.formula, m16.formula]));
 }
 
 // 9e runs on a promise: the summary waits for it.

@@ -235,8 +235,14 @@
       "holeOdMm": 13,
       "idMm": 8,
       "grooveMm": 2.2,
+      "headOdMm": 19,
+      "headLenMm": 11.5,
+      "collarOdMm": 13,
+      "collarLenMm": 8,
+      "spigotOdMm": 11.9,
+      "spigotLenMm": 15,
       "material": "BRASS",
-      "source": "inventory notes of NIP-BR-M12-HEX-N (16 Nov 2026) — the nipple's and the nut's notes are typed on each other's line"
+      "source": "inventory notes of NIP-BR-M12-HEX-N (16 Nov 2026) — the nipple's and the nut's notes are typed on each other's line — + her item drawing 'M12 HEX NIPPLE - BRASS' 20.06.2026, read 2 Dec 2026: plain collar Ø13 x 8 above the hex, hex 3.5 (19.0 across flats), M12 thread 15 below it"
     },
     "NIP-BR-M12-HEX-N": {
       "kind": "nipnut",
@@ -273,8 +279,14 @@
       "holeOdMm": 16,
       "idMm": 11,
       "grooveMm": 2.55,
+      "headOdMm": 24.1,
+      "headLenMm": 13,
+      "collarOdMm": 16,
+      "collarLenMm": 9,
+      "spigotOdMm": 15.8,
+      "spigotLenMm": 20.2,
       "material": "BRASS",
-      "source": "inventory notes (16 Nov 2026)"
+      "source": "inventory notes (16 Nov 2026) + her item drawing 'M16 HEX NIPPLE - BRASS' 20.06.2026, read 2 Dec 2026: plain collar Ø16 x 9 above the hex, hex 4.0 (24.1 across flats), M16 thread 20.2 below it (the drawing adds to 33.2; the notes say L 30.1)"
     },
     "NIP-BR-M16-HEX-N": {
       "kind": "nipnut",

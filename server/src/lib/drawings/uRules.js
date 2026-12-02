@@ -249,7 +249,7 @@ function unreadWords(t, read, { nipple, heavy }) {
 // "Nut Washer with thermostat" or "Buffing" must not come out as ready).
 function parseRemark(remark) {
   const t = normaliseRemark(remark);
-  const res = { text: t, coldZones: [], coldZoneIn: null, studOutside: false, studNamed: null, fins: false, finMaterial: null, nipple: null, gap: null, words: {}, unread: [], instructions: [] };
+  const res = { text: t, aboveNipple: null, coldZones: [], coldZoneIn: null, studOutside: false, studNamed: null, fins: false, finMaterial: null, nipple: null, gap: null, words: {}, unread: [], instructions: [] };
   if (!t) return res;
   const read = [];                      // the parts of the remark a rule read or asked about
   const instr = (kind, text) => { res.instructions.push({ kind, text }); read.push(text); };
@@ -295,6 +295,21 @@ function parseRemark(remark) {
   if (/GAUGE|\bGEJ\b|\bSWG\b/.test(t)) instr('wire gauge stated', (t.match(/[^/,]*(GAUGE|GEJ|SWG)[^/,]*/) || [t])[0].trim());
   const groove = t.match(/WITHOUT\s*GROO?VE/);
   if (groove) { instr('nipple without groove', 'WITHOUT GROOVE'); read.push(groove[0]); }
+  // "24U above Nipple" / "ABOVE NIPPLE LENGTH TO BE 9"" (owner, 2 Dec 2026): the U
+  // length is counted from the nipple's hex outward to the U; the nipple's
+  // thread, past the hex, is extra on each leg (it ends where the tube ends).
+  {
+    const A = '(?:ABOVE|OVER)\\s*(?:THE\\s*)?NIPPLE';
+    const mA = t.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*"?\\s*U\\s*(?:LENGTH\\s*)?${A}`))
+      || t.match(new RegExp(`${A}(?:\\s*LENGTH)?(?:\\s*TO\\s*BE)?\\s*(\\d+(?:\\.\\d+)?)\\s*"?`))
+      || null;
+    const mB = mA ? null : t.match(new RegExp(A));
+    if (mA || mB) {
+      const n = mA ? Number(mA[1]) : null;
+      res.aboveNipple = { uIn: n > 0 && n < 100 ? n : null, text: (mA || mB)[0].trim() };
+      read.push((mA || mB)[0]);
+    }
+  }
   // Fitting words.
   // "Without fins" / "No fins" is not a finned U: its words stay unread, so she
   // is asked about them (review, 16 Nov 2026).
@@ -484,16 +499,21 @@ function dispatchDefault({ orderDispatchDate, orderType, todayIso }) {
 // to 2U at every width.
 const WIDE_U_TOTAL = 'bend_extra';
 const bendExtraMm = (W, d) => -W + (Math.PI * (W - d)) / 2;
-function totalLength({ uIn, diaMm, outsideWidthMm, mode = WIDE_U_TOTAL }) {
+function totalLength({ uIn, diaMm, outsideWidthMm, mode = WIDE_U_TOTAL, nippleThreadMm = 0 }) {
   const Wstd = SHAPE_STANDARD[diaMm].outsideWidthMm;
   const W = outsideWidthMm || Wstd;
   const extra = mode === 'bend_extra' && W > Wstd ? (bendExtraMm(W, diaMm) - bendExtraMm(Wstd, diaMm)) / IN : 0;
-  const num = round(2 * uIn + extra, 2);
-  const extraIn = round(num - 2 * uIn, 2);
-  const formula = extraIn === 0 ? `2 × ${trimNum(uIn)}"` : `2 × ${trimNum(uIn)}" ${extraIn > 0 ? '+' : '−'} ${trimNum(Math.abs(extraIn))}"`;
+  // "Above the nipple" (owner, 2 Dec 2026): the nipple's thread on each leg is added.
+  const nipThread = Number(nippleThreadMm) > 0 ? Number(nippleThreadMm) : 0;
+  const nippleExtraIn = round((2 * nipThread) / IN, 2);
+  const num = round(2 * uIn + extra + nippleExtraIn, 2);
+  const extraIn = round(num - 2 * uIn - nippleExtraIn, 2) || 0;      // the bend's alone
+  const formula = `2 × ${trimNum(uIn)}"`
+    + (extraIn === 0 ? '' : ` ${extraIn > 0 ? '+' : '−'} ${trimNum(Math.abs(extraIn))}"`)
+    + (nippleExtraIn > 0 ? ` + 2 × ${trimNum(nipThread)} mm nipple thread (${trimNum(nippleExtraIn)}")` : '');
   const drawn = uLengthForCentreline({ clMm: num * IN, outsideWidthMm: W, tubeDiaMm: diaMm });
   const geo = deriveUShape({ uLengthMm: drawn, outsideWidthMm: W, tubeDiaMm: diaMm });
-  return { str: trimNum(num), num, extraIn, formula, mode, drawnULengthMm: drawn, nominalULengthMm: uIn * IN, geo };
+  return { str: trimNum(num), num, extraIn, nippleExtraIn, nippleThreadMm: nipThread, formula, mode, drawnULengthMm: drawn, nominalULengthMm: uIn * IN + nipThread, geo };
 }
 
 // ── Cold zone and pin defaults ───────────────────────────────────────────────

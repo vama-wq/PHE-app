@@ -225,6 +225,7 @@ function renderUTypeSheet(spec) {
     return o.join('');
   };
 
+  const trimNumS = (v) => String(Math.round(Number(v) * 100) / 100);
   const toConfirm = !fit.confirmed;
   const redTag = (x, y, label = 'TO CONFIRM', size = 2.3) => {
     const w = label.length * size * 0.6 + 2.4;
@@ -294,7 +295,8 @@ function renderUTypeSheet(spec) {
   // washers and nut on the thread (the tank wall between the two washers).
   const layoutTube = (xm, sc) => {
     const o = [];
-    let cursor = xm + 3 * sc;
+    // A nipple's thread ends exactly where the tube ends (owner, 2 Dec 2026).
+    let cursor = fit.tube.includes('nipple') ? xm : xm + 3 * sc;
     fit.tube.forEach((role, i) => {
       const p = sz[role] || { t: 2 };
       if (role === 'bracket') { const x = xm + 7 * sc; o.push({ role, x, mid: x + (p.t * sc) / 2 }); return; }
@@ -862,6 +864,15 @@ function renderUTypeSheet(spec) {
     for (const p of tubeParts) {
       if (p.strip) o.push(K.rect(p.x, y - (sz.bracket.h * sD) / 2, p.strip, sz.bracket.h * sD, { fill: C.ms, stroke: '#333', sw: 0.2 }));
       else o.push(drawPart(p.role, p.x, y, sD, xEnd - 0.6));
+    }
+    // "24U above nipple": the U is counted from the hex's face on the thread side.
+    if (spec.aboveNipple && stack) {
+      const nip = tubeParts.find(q => q.role === 'nipple');
+      if (nip && sz.nipple) {
+        const xh = nip.x + sz.nipple.threadT * sD, yb = y + maxHalf + 2.2;
+        o.push(K.line(xh, y - maxHalf - 0.8, xh, yb, { w: 0.3, color: C.red, dash: '1.2 0.8' }));
+        o.push(K.text(xh, yb + 3, `${trimNumS(spec.aboveNipple.uIn)}U COUNTED FROM THE HEX →`, { size: 1.9, weight: 700, color: C.red }));
+      }
     }
     if (stack) for (const p of layoutPin(xm - esbW, pinEndX, sD)) o.push(drawPart(p.role, p.x, y, sD));
     return o.join('');
