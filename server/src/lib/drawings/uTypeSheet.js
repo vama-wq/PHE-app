@@ -893,6 +893,57 @@ function renderUTypeSheet(spec) {
     out.push(K.leader(xT - 6 - 15.5 * 0.84, yC + ringRyQ * Math.sqrt(1 - 0.84 ** 2), xT - 22, 125, 'TERMINAL END AND FITTING ORDER — SEE DETAIL D', { size: 2.4, color: C.blue, side: 'right' }));
   }
 
+  // ── UL: the elevation replaced by a side view (the L) and a top view (the flat U) (owner, 6 Dec 2026) ──
+  // As on her UL sheets: the U lies flat, both legs bend up 90° at the terminal
+  // end. U = the far end to the outside of the bent-up leg; L = the underside of
+  // the flat leg to the tube end; the L bend R(in) / R(out).
+  if (spec.ul) {
+    out.length = elevStart;
+    const ul = spec.ul;
+    const uMm = ul.uIn * 25.4, lMm = ul.lIn * 25.4, dq = Number(tube.diaMm);
+    const ccU = geo.cc, Wout = ccU + dq, insU = Wout - 2 * dq;
+    const rIn = Number(ul.rIn), rOut = Number(ul.rOut), rCLb = rIn + dq / 2;
+    const xT = 44, Y0 = 40;
+    const layout = (n) => {
+      const su = 1 / n, yTop = Y0 + 25.4 * su + 2, yBase = yTop + lMm * su;
+      const yTv = yBase + 14 + (Wout / 2) * su;
+      return { su, yTop, yBase, yTv, bottom: yTv + (Wout / 2) * su + 2, right: xT + uMm * su };
+    };
+    let nU = 20, L = layout(20);
+    for (const n of [2, 3, 4, 5, 6, 8, 10, 12, 15, 20]) { const t = layout(n); if (t.right <= 250 && t.bottom <= 129) { nU = n; L = t; break; } }
+    const { su, yTop, yBase, yTv } = L;
+    const xO = xT + uMm * su, dp = dq * su, xV = xT + dp / 2;
+    const tubeP = (d) => K.path(d, { fill: 'none', stroke: C.sheath, sw: dp + 0.6 }) + K.path(d, { fill: 'none', stroke: C.heated, sw: dp });
+    const coldP = (d) => K.path(d, { fill: 'none', stroke: C.sheath, sw: dp + 0.6 }) + K.path(d, { fill: 'none', stroke: C.cold, sw: dp });
+    const f = K.f;
+    out.push(K.viewTitle(150, 32, `SIDE VIEW AND TOP VIEW (SCALE 1:${nU})`, 'The U lies flat · both legs bent up 90° at the terminal end'));
+    // side view: the flat leg, the L bend, the bent-up leg
+    const yH = yBase - dp / 2, xc = xT + rOut * su, yc = yBase - rOut * su, rr = rCLb * su;
+    out.push(tubeP(`M${f(xO - dp / 2)},${f(yH)} L${f(xc)},${f(yH)} A${f(rr)},${f(rr)} 0 0 1 ${f(xV)},${f(yc)} L${f(xV)},${f(yTop)}`));
+    out.push(K.circle(xO - dp / 2, yH, dp / 2, { fill: C.heated, stroke: C.sheath, sw: 0.3 }));
+    const czLen = Math.min(card.coldZoneBigIn * 25.4 * su, Math.max(0, yc - yTop));
+    if (czLen > 0) out.push(coldP(`M${f(xV)},${f(yTop)} L${f(xV)},${f(yTop + czLen)}`));
+    out.push(K.rect(xV - (pinDia * su) / 2, yTop - 25.4 * su, pinDia * su, 25.4 * su, { fill: C.pin, stroke: '#444', sw: 0.2 }));
+    out.push(K.text(xO, yH - dp / 2 - 2.5, 'SIDE VIEW', { size: 2.3, weight: 700, color: '#555', anchor: 'end' }));
+    out.push(K.dimV(yTop, yBase, xT - 8, `${n1(lMm)} (${String(ul.lIn)}") L`, { fromX1: xV, fromX2: xT, size: 2.4 }));
+    out.push(K.dimH(xT, xO, yBase + 5.5, `${n1(uMm)} (${String(ul.uIn)}") U — FAR END TO THE OUTSIDE OF THE BENT-UP LEG`, { fromY1: yBase, fromY2: yBase, above: false, size: 2.4 }));
+    out.push(K.leader(xc - rr * 0.72, yc + rr * 0.72, xT + 26, yc - 6, `L BEND R${fmt(rIn)} INSIDE / R${fmt(rOut)} OUTSIDE`, { size: 2.2 }));
+    // the terminal end ring (Detail D) round the top of the bent-up leg
+    out.push(K.ellipse(xV, yTop - 6, 9, 9, { stroke: C.blue, sw: 0.3, dash: '1.6 0.9' }));
+    out.push(K.text(xV + 10.5, yTop - 13, 'D', { size: 3.3, weight: 700, color: C.blue }));
+    // top view: the flat U, the bent-up legs seen end on at the terminal end
+    const hU = (ccU / 2) * su, xb = xO - ((ccU / 2) + dq / 2) * su;
+    out.push(K.text(xT + 8, yTv - hU - dp / 2 - 2.2, 'TOP VIEW', { size: 2.3, weight: 700, color: '#555' }));
+    out.push(tubeP(`M${f(xV)},${f(yTv - hU)} L${f(xb)},${f(yTv - hU)} A${f(hU)},${f(hU)} 0 0 1 ${f(xb)},${f(yTv + hU)} L${f(xV)},${f(yTv + hU)}`));
+    for (const sy of [-1, 1]) {
+      out.push(K.circle(xV, yTv + sy * hU, dp / 2 + 0.3, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
+      out.push(K.circle(xV, yTv + sy * hU, Math.max(0.35, (pinDia * su) / 2), { fill: C.pin, stroke: '#444', sw: 0.15 }));
+    }
+    out.push(K.dimV(yTv - hU - dp / 2, yTv + hU + dp / 2, xO + 4.5, `${fmt(Wout)} OUTSIDE`, { fromX1: xb, fromX2: xb, size: 2.3 }));
+    out.push(K.dimV(yTv - hU + dp / 2, yTv + hU - dp / 2, Math.min(xb - 6, xT + 30), `${fmt(insU)} INSIDE`, { size: 2.1 }));
+    out.push(K.leader(xV + 8.7, yTop - 8, xV + 24, yTop - 8, 'TERMINAL END, PIN 25.4 (1") OUT AND FITTING ORDER — SEE DETAIL D', { size: 2.4, color: C.blue, dot: false }));
+  }
+
   // ── Detail D: terminal end, one leg, scale 2:1 (3:2 with a nipple) ──
   // A nipple is too big for 2:1: 3:2 for M12, 5:4 for M16.
   const sD = fit.tube.includes('nipple') ? (String(fit.nipple).toUpperCase() === 'M16' ? 1.25 : 1.5) : 2;

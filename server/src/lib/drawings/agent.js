@@ -87,7 +87,7 @@ const ORDER_OF = { listpin: 0, nipple: 1, nipwasher: 2, nipnut: 3, bracket: 4, e
 // ── Her answers ───────────────────────────────────────────────────────────────
 // Only these keys, trimmed; a blank answer means "use the default". `ack:<kind>`
 // is her answer to a remark instruction the rules cannot apply.
-const ANSWER_KEYS = ['u_length_in', 'q_length_in', 'inside_mm', 'roller_mm', 'cold_zone_in', 'cold_zone_small_in', 'pin_in', 'pin_small_in',
+const ANSWER_KEYS = ['u_length_in', 'q_length_in', 'l_length_in', 'inside_mm', 'roller_mm', 'cold_zone_in', 'cold_zone_small_in', 'pin_in', 'pin_small_in',
   'fixture', 'asmbly', 'dispatch_date', 'terminal_group', 'fitting_set', 'nipple', 'nuts', 'note',
   // Finned U (owner, 16 Nov 2026).
   'fins_on_bend', 'fin_stop_mm', 'fin_pitch_mm', 'bracket_from_bend_mm', 'bracket_from_end_mm'];
@@ -402,7 +402,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   }
 
   // Her number answers: a blank one means the default; anything else must be a number above 0.
-  const NUM_LABEL = { u_length_in: 'U length', q_length_in: 'Q length (the loop)', inside_mm: 'Inside gap', cold_zone_in: 'Cold zone (big end)',
+  const NUM_LABEL = { u_length_in: 'U length', q_length_in: 'Q length (the loop)', l_length_in: 'L length (the bent-up leg)', inside_mm: 'Inside gap', cold_zone_in: 'Cold zone (big end)',
     cold_zone_small_in: 'Cold zone (small end)', pin_in: 'Terminal pin (big end)', pin_small_in: 'Terminal pin (small end)',
     fin_stop_mm: 'Fins stop before each tube end', fin_pitch_mm: 'Fin pitch', bracket_from_bend_mm: 'Bracket from the outer end of the U',
     bracket_from_end_mm: 'Bracket from the tube end' };
@@ -447,14 +447,19 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   const isQU = v.label.kind === 'qu';
   const std = isQU && R.QU_STANDARD[d] ? R.QU_STANDARD[d] : R.SHAPE_STANDARD[d];
   if (isQU && fins.finned) p.blocks.push('a finned QU is not drawn yet — make it by hand on the order');
+  // UL (owner, 6 Dec 2026): the U and the L from the drawing number; the legs bend up 90° at the terminal end.
+  const isUL = v.label.kind === 'ul';
+  if (isUL && fins.finned) p.blocks.push('a finned UL is not drawn yet — make it by hand on the order');
   const uAns = num('u_length_in');
   const qAns = isQU ? num('q_length_in') : null;
   const qIn = isQU ? (qAns || v.label.qIn) : null;
+  const lAns = isUL ? num('l_length_in') : null;
+  const lIn = isUL ? (lAns || v.label.lIn) : null;
   // "24U above Nipple" (owner, 2 Dec 2026): the U is counted from the nipple's
   // hex outward to the U, and the nipple's thread (past the hex, ending where the
   // tube ends) is added on each leg. The remark's number wins over the drawing
   // number, which counts the whole tube (ORD-082-26: "24U above Nipple" on a 25U).
-  const above = isQU ? null : rem.aboveNipple;   // a QU's total already counts the nipple
+  const above = isQU || isUL ? null : rem.aboveNipple;   // a QU's total already counts the nipple
   const uIn = uAns || (above && above.uIn) || v.label.uIn;
   let nipThreadMm = 0, aboveNote = null;
   if (above) {
@@ -468,7 +473,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
     }
     if (!uAns && !above.uIn && v.label.uIn) p.flags.push(`"above nipple" with no length in the remark: the drawing number's ${v.label.uIn}" is taken as the length above the nipple`);
   }
-  const uLabel = isQU ? `${R.trimNum(uIn)}U${R.trimNum(qIn)}Q`
+  const uLabel = isUL ? `${R.trimNum(uIn)}U${R.trimNum(lIn)}L` : isQU ? `${R.trimNum(uIn)}U${R.trimNum(qIn)}Q`
     : above && nipThreadMm ? `${R.trimNum(uIn)}U above nipple`
     : uAns && uAns !== v.label.uIn ? `${uIn}U` : v.label.label;
   const insideSrc = R.insideDefault({ answerMm: num('inside_mm'), remarkGap: rem.gap, dwgGap: R.readDwgGap(item.drawing_number), diaMm: d, standard: isQU && R.QU_STANDARD[d] ? R.QU_STANDARD[d] : null });
@@ -502,7 +507,8 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   } else if (isQU && set && set.startsWith('nipple')) {
     p.flags.push('the remark names a nipple but the inventory list has none — the total length adds no nipple');
   }
-  const TL = isQU ? R.totalLengthQU({ uIn, qIn, nippleMm: nipSizeMm, diaMm: d, outsideWidthMm: W })
+  const TL = isUL ? R.totalLengthUL({ uIn, lIn, diaMm: d, outsideWidthMm: W })
+    : isQU ? R.totalLengthQU({ uIn, qIn, nippleMm: nipSizeMm, diaMm: d, outsideWidthMm: W })
     : R.totalLength({ uIn, diaMm: d, outsideWidthMm: W, nippleThreadMm: nipThreadMm });
   const geo = TL.geo;
   const totalForCard = TL.num + E.TOTAL_LENGTH_ALLOWANCE_IN;
@@ -573,7 +579,9 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
       source: nutC.answer ? 'your answer' : 'the parts list has brass — choose it' });
   }
   q({ key: 'u_length_in', type: 'number', label: 'U length (in)', value: String(uIn),
-    source: uAns ? 'your answer' : isQU ? `the drawing number ("${v.label.label}": ${v.label.uIn}" from the loop's outer end to the nipple's inner face)` : aboveNote ? `the remark ("${aboveNote.text}"): counted from the nipple's hex; the nipple's ${R.trimNum(aboveNote.threadMm)} mm thread past the hex is added on each leg` : `the drawing number ("${v.label.label}" = ${v.label.uIn}" from the end of the tube to the far end of the U)` });
+    source: uAns ? 'your answer' : isUL ? `the drawing number ("${v.label.label}": ${v.label.uIn}" from the U's far end to the outside of the bent-up leg)` : isQU ? `the drawing number ("${v.label.label}": ${v.label.uIn}" from the loop's outer end to the nipple's inner face)` : aboveNote ? `the remark ("${aboveNote.text}"): counted from the nipple's hex; the nipple's ${R.trimNum(aboveNote.threadMm)} mm thread past the hex is added on each leg` : `the drawing number ("${v.label.label}" = ${v.label.uIn}" from the end of the tube to the far end of the U)` });
+  if (isUL) q({ key: 'l_length_in', type: 'number', label: 'L length (in) — the bent-up leg', value: String(lIn),
+    source: lAns ? 'your answer' : `the drawing number ("${v.label.label}": each leg stands ${v.label.lIn}" from the underside of the flat leg to the tube end)` });
   if (isQU) q({ key: 'q_length_in', type: 'number', label: 'Q length (in) — the oval loop', value: String(qIn),
     source: qAns ? 'your answer' : `the drawing number ("${v.label.label}": the loop is ${v.label.qIn}" long, top view)` });
   q({ key: 'inside_mm', type: 'number', label: 'Inside gap (mm) — the client\'s', value: R.trimNum(insideSrc.mm), source: insideSrc.source });
@@ -631,7 +639,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   // The customer's earlier U widths for this Ø and set: a flag only (R-g).
   const histFlag = R.widthHistoryFlag({ rows: [...WIDTH_HISTORY, ...(await agentSheetWidths(db, order.customer_code))],
     customerCode: order.customer_code, diaMm: d, set, itemId: item.id, madeInsideMm: madeInside, insideFrom: insideSrc.from });
-  if (histFlag && !isQU) p.flags.push(histFlag);   // the history is of plain U drawings
+  if (histFlag && !isQU && !isUL) p.flags.push(histFlag);   // the history is of plain U drawings
 
   // ── Parts: the stages' material by the card, then the item's list unchanged ──
   const codes = [card.gauge != null ? `SPR-KD-${card.gauge}` : null, draft.pins?.big, draft.pins?.small, d === 11 ? 'PVC-FB11-M5' : 'PVC-FB08-M4', 'MGO-65A', item.tube_material].filter(Boolean);
@@ -795,8 +803,8 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
 
   // ── The sheet ──
   const shape = { uLabel, uLengthIn: uIn, uLengthMm: TL.drawnULengthMm, nominalULengthMm: TL.nominalULengthMm, outsideWidthMm: W, insideMm: madeInside,
-    rollerMm: roller, rollerIsNew, clientInsideMm, insideSource: insideSrc.short, ...(isQU ? { qIn, nippleMm: nipSizeMm } : {}) };
-  const ctx = { isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered: !!rollerChosen, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today,
+    rollerMm: roller, rollerIsNew, clientInsideMm, insideSource: insideSrc.short, ...(isQU ? { qIn, nippleMm: nipSizeMm } : {}), ...(isUL ? { lIn } : {}) };
+  const ctx = { isUL, lIn, isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered: !!rollerChosen, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today,
     ps, finSheet, esbStd: esbStd && ps.sizes[esbStd] ? esbStd : null };
   const preview = U.renderUTypeSheet(buildSheetSpec(ctx, { production: false, confirmed }));
   p.html = preview.html;
@@ -828,7 +836,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
 // says FOR APPROVAL; the production copy — the one stored on the order item —
 // FOR PRODUCTION, with the fitting order no longer TO CONFIRM once she approved it.
 function buildSheetSpec(c, { production, confirmed }) {
-  const { isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today, ps, finSheet, esbStd } = c;
+  const { isUL, lIn, isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today, ps, finSheet, esbStd } = c;
   const { item, order } = st;
   const q0 = Number(item.quantity);
   const matShort = MAT(item.tube_material);
@@ -849,7 +857,8 @@ function buildSheetSpec(c, { production, confirmed }) {
     ? ` Client's inside ${t2(shape.clientInsideMm)} (${insideSrc.note}); ${shape.rollerIsNew ? 'new roller' : 'roller'} ${t2(shape.rollerMm)} gives ${t2(shape.insideMm)} — within ±${R.ROLLER_TOL_MM} mm, ${rollerAnswered ? 'accepted by Ms. Vama' : 'to be accepted by Ms. Vama'}.`
     : '';
   const shapeNote = `Shape: ${t2(shape.insideMm)} inside${shape.clientInsideMm != null ? '' : ` (${insideSrc.note})`} / ${t2(shape.outsideWidthMm)} outside / roller ${t2(shape.rollerMm)}${shape.rollerIsNew ? ' NEW — to make before bending' : ''}, + ${R.OPENING_MM} mm opening after bending.${clientTxt}`;
-  const totalNote = isQU ? `TOTAL LENGTH ${TL.str}" = ${TL.formula} (Ms. Vama, 2 Dec 2026: 2 × U + 2 × Q + 2 × the nipple's size, none without a nipple)`
+  const totalNote = isUL ? `TOTAL LENGTH ${TL.str}" = ${TL.formula} (Ms. Vama, 6 Dec 2026: 2 × U + 2 × L − 2 × (2 − π/2) × the L bend's outside radius, as on her UL sheets)`
+    : isQU ? `TOTAL LENGTH ${TL.str}" = ${TL.formula} (Ms. Vama, 2 Dec 2026: 2 × U + 2 × Q + 2 × the nipple's size, none without a nipple)`
     : (TL.extraIn === 0
     ? `TOTAL LENGTH ${TL.str}" = ${TL.formula} (Ms. Vama, 14 Nov 2026)`
     : `TOTAL LENGTH ${TL.str}" = ${TL.formula} for the ${TL.extraIn > 0 ? 'wider' : 'narrower'} bend (${t2(shape.insideMm)} inside vs the standard ${std.insideMm})`)
@@ -884,8 +893,8 @@ function buildSheetSpec(c, { production, confirmed }) {
   }
   const sizeNote = ps && ps.missing.length ? [`Size not in inventory, drawn at the usual size: ${ps.missing.join(', ')}.`] : [];
   return {
-    banner: `${isQU ? 'QU TYPE HEATER' : 'U TYPE HEATER'}  |  ${card.statedWattage} W, ${card.voltage} V AC  |  ${matShort} Ø${d}  |  ${q0} NOS  |  ${order.order_code} · ${order.customer_code || ''}  |  ${card.coldZoneBigIn}" COLD ZONE · ${fixUp}`,
-    title: `${isQU ? 'QU TYPE HEATER' : 'U TYPE HEATER'} — ${card.statedWattage} W / ${card.voltage} V`,
+    banner: `${isUL ? 'UL TYPE HEATER' : isQU ? 'QU TYPE HEATER' : 'U TYPE HEATER'}  |  ${card.statedWattage} W, ${card.voltage} V AC  |  ${matShort} Ø${d}  |  ${q0} NOS  |  ${order.order_code} · ${order.customer_code || ''}  |  ${card.coldZoneBigIn}" COLD ZONE · ${fixUp}`,
+    title: `${isUL ? 'UL TYPE HEATER' : isQU ? 'QU TYPE HEATER' : 'U TYPE HEATER'} — ${card.statedWattage} W / ${card.voltage} V`,
     subtitle: `${matShort === 'INCOLOY' ? 'Incoloy' : matShort} Ø${d} · ${uLabel} · ${card.coldZoneBigIn}" cold zone · ${String(fixture || '').toLowerCase()}`,
     terminalNote: `${stud} SS PIN ${card.terminalPinBig.studs}" + ${fixUp}${confirmed ? '' : ' — TO CONFIRM'}`,
     item: { drawingNumber: item.drawing_number, qty: q0, finish: item.plating_instructions || '' },
@@ -895,6 +904,7 @@ function buildSheetSpec(c, { production, confirmed }) {
     geo,
     r1: { mode: '2u', totalLengthStr: TL.str, formula: TL.formula, extraIn: TL.extraIn, ...(TL.nippleExtraIn > 0 ? { nippleExtraIn: TL.nippleExtraIn, nippleThreadMm: TL.nippleThreadMm } : {}) },
     ...(aboveNote ? { aboveNipple: aboveNote } : {}),
+    ...(isUL ? { ul: { uIn, lIn, rIn: TL.ul.rIn, rOut: TL.ul.rOut } } : {}),
     ...(isQU ? { qu: { uIn, qIn, nippleMm: nipSizeMm, loopOutsideMm: shape.outsideWidthMm, loopInsideMm: shape.insideMm } } : {}),
     fitting: { ...p.fitting, confirmed },
     card: {
@@ -909,7 +919,8 @@ function buildSheetSpec(c, { production, confirmed }) {
         ['Coil', card.gauge == null ? 'no wire on the gauge sheet reaches this coil length' : `${card.gauge} SWG FeCrAl on ${card.wire?.mandrel_mm} mm mandrel · spring ${fx(card.springWindowLowIn)} – ${fx(card.springWindowHighIn)}"${card.doubleCoil ? ' · DOUBLE COIL' : ''}`],
         ['Sheath', `${tubeName}, drawn to Ø${d}`],
         ['Shape', `${t2(shape.insideMm)} inside (${shape.clientInsideMm != null ? `client ${t2(shape.clientInsideMm)}` : insideSrc.short.replace(/^the /, '')}) · ${t2(shape.outsideWidthMm)} outside · legs ${t2(geo.cc)} c/c · R${fx(geo.rCL, 1)} CL · ${rollerTxt}`],
-        isQU ? [`U length "${uLabel}"`, `${t2(uIn)}" (${fx(uIn * 25.4, 1)} mm) from the loop's outer end to the nipple's inner face · loop (Q) ${t2(qIn)}" = ${fx(qIn * 25.4, 1)} mm`]
+        isUL ? [`U length "${uLabel}"`, `${t2(uIn)}" (${fx(uIn * 25.4, 1)} mm) far end to the outside of the bent-up leg · L ${t2(lIn)}" (${fx(lIn * 25.4, 1)} mm) up to the tube end · L bend R${t2(TL.ul.rIn)} / R${t2(TL.ul.rOut)}`]
+          : isQU ? [`U length "${uLabel}"`, `${t2(uIn)}" (${fx(uIn * 25.4, 1)} mm) from the loop's outer end to the nipple's inner face · loop (Q) ${t2(qIn)}" = ${fx(qIn * 25.4, 1)} mm`]
           : [`U length "${uLabel}"`, `${fx(drawnMm, 1)} end to end, as it comes out of a ${TL.extraIn === 0 && TL.nippleExtraIn === 0 ? '2U' : `${TL.str}"`} tube`],
         ['Total length', `${TL.str}" (${fx(geo.clMm, 1)} mm) = ${TL.formula}`],
         ['Job card', `+0.7" = ${fx(card.totalLengthIn)}" · cut ${fx(card.cuttingLengthIn)}" (${fx(card.cuttingLengthMm, 1)} mm) · draw ${Math.round(card.tubeDrawPct * 1000) / 10}%`],
@@ -925,7 +936,8 @@ function buildSheetSpec(c, { production, confirmed }) {
     notes: [
       'All dimensions in mm; inches marked ". Do not scale. Tolerances as the title block; resistance ± 5%.',
       `The order as typed: ${order.order_code} · ${order.customer_code || ''} · ${item.drawing_number} · ${q0} Nos · ${card.statedWattage} W ${card.voltage} V · ${item.tube_material} · remark "${p.order.remark}" · ${item.plating_instructions || '—'}.`,
-      isQU ? `${shapeNote} ${totalNote}; the loop (Q) is the oval ${t2(qIn)}" (${fx(qIn * 25.4, 1)} mm) long, the U legs straight and in line, the Q folded over the far end as a second layer (only the Q is two tubes thick), one leg over the Q and the other under it (Ms. Vama, 2 Dec 2026) — TO CONFIRM by Ms. Vama.`
+      isUL ? `${shapeNote} ${totalNote}; both legs bend up 90° at the terminal end, the L bend R${t2(TL.ul.rIn)} inside / R${t2(TL.ul.rOut)} outside, the terminal pins at the top of the L.`
+        : isQU ? `${shapeNote} ${totalNote}; the loop (Q) is the oval ${t2(qIn)}" (${fx(qIn * 25.4, 1)} mm) long, the U legs straight and in line, the Q folded over the far end as a second layer (only the Q is two tubes thick), one leg over the Q and the other under it (Ms. Vama, 2 Dec 2026) — TO CONFIRM by Ms. Vama.`
         : `${shapeNote} ${totalNote}; the U is drawn as it comes out of that tube — ${fx(drawnMm, 1)} mm end to end, ${fx(nominalMm - drawnMm, 1)} mm short of ${fx(nominalMm, 1)}.`,
       `Cold zone ${card.coldZoneBigIn}"${card.coldZoneSmallIn !== card.coldZoneBigIn ? ` / ${card.coldZoneSmallIn}"` : ''} from ${cz.source === 'your answer' ? 'Ms. Vama' : cz.source}; pins ${card.terminalPinBig.studs}" from ${pin.source === 'your answer' ? 'Ms. Vama' : pin.source}. The job card adds 0.7" and works out the cut, coil, wire length and spring from the spool picked on the machine.`,
       `Parts: lines ${parts.filter(x => !['coil', 'pinwh', 'pinwo', 'tube', 'fbush', 'mgo'].includes(x.role)).map(x => x.no).join(', ') || '—'} are the item's list in the app, unchanged; lines 1–${parts.filter(x => ['coil', 'pinwh', 'pinwo', 'tube', 'fbush', 'mgo'].includes(x.role)).length} are what the stages take by the job card.${p.fitting.set && p.fitting.set.includes('ceramic') ? ' The ceramic is not an inventory item.' : ''}`,

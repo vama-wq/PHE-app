@@ -82,10 +82,10 @@ const REMARKS = ['NUT WASHER + 2 CLAMPS', 'NUT WASHER+ 2 CLAMPS', 'M12 BRASS NIP
     ['PT-UType-12"U-COP-1.5KW - 2', 12], ['PT-UType-18U-700W', 18], ['PT-UType-36U-1.5Kw', 36]];
   const badS = samples.filter(([dn, u]) => { const p = R.parseULabel(dn, 'PT-UType'); return !p.ok || p.uIn !== u; });
   ok('2a. inch marks, decimals, the HE prefix, spaces and a spaced repeat suffix all read as plain U', badS.length === 0, badS.map(s => s[0]).join(', '));
-  const outs = [['PT-UType-1238U-1.75Kw', 'PT-UType'], ['PT-ULType-44U7L-1.75Kw', 'PT-ULType'], ['PT-QU-12U-1Kw', 'PT-QU'], ['PT_Utype-Bank450-1.1kw', 'PT-UType'],
+  const outs = [['PT-UType-1238U-1.75Kw', 'PT-UType'], ['PT-UL-650U85L-1.75KW-25SWG', 'PT-UL'], ['PT-QU-12U-1Kw', 'PT-QU'], ['PT_Utype-Bank450-1.1kw', 'PT-UType'],
     ['PT-UType-800mm-1.25Kw', 'PT-UType'], ['PT-UType-30U-12Kw-3in1', 'PT-UType'], ['PT-FlangeHe-30U-12Kw', 'PT-FlangeHe'], ['PT-QUL-3.5KW', 'PT-QUL']];
   const inScope = outs.filter(([dn, pc]) => R.parseULabel(dn, pc).ok);
-  ok('2b. 1238U (mm), UL, a QU without its Q, Bank, mm, 3in1, flange and QUL are out of phase 1 (fins no longer are — 16 Nov 2026; a QU with its U and Q is in since 2 Dec 2026)', inScope.length === 0, inScope.map(s => s[0]).join(', '));
+  ok('2b. 1238U (mm), a UL in mm (650U85L), a QU without its Q, Bank, mm, 3in1, flange and QUL are out of phase 1 (fins no longer are — 16 Nov 2026; a QU with its U and Q is in since 2 Dec 2026)', inScope.length === 0, inScope.map(s => s[0]).join(', '));
   ok('2c. normalising: "PT-UType-12"U-COP-1.5KW - 2" = "PT-Utype-12U-1.5KW"; "PT-U TYPE-16U-750W" = "PT-UType-16U-750W"; -INC / -PLAIN ignored',
     R.normaliseDwgNo('PT-UType-12"U-COP-1.5KW - 2') === R.normaliseDwgNo('PT-Utype-12U-1.5KW')
     && R.normaliseDwgNo('PT-U TYPE-16U-750W') === R.normaliseDwgNo('PT-UType-16U-750W')
@@ -172,7 +172,7 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
   const byItem = new Map(items.map(it => [it.id, it]));
   const res = items.map(it => ({ it, p: R.parseULabel(it.drawing_number, it.product_code) }));
   // A QU with its U and Q in the drawing number is in since 2 Dec 2026 (owner); UL, QU without a Q, mm, Bank and >=100 U stay out.
-  const wrongIn = res.filter(({ it, p }) => p.ok && p.kind !== 'qu' && (/UL|QU/i.test(it.product_code) || /\d\s*"?U\d|\dU\d|BANK|\dMM\b|\d\s+MM\b|\d{3,}\s*"?U/i.test(it.drawing_number)));
+  const wrongIn = res.filter(({ it, p }) => p.ok && p.kind !== 'qu' && p.kind !== 'ul' && (/UL|QU/i.test(it.product_code) || /\d\s*"?U\d|\dU\d|BANK|\dMM\b|\d\s+MM\b|\d{3,}\s*"?U/i.test(it.drawing_number)));
   ok(`4a. over her ${items.length} U-family items: every UL, QU without its Q, mm, Bank and ≥100 "U" item is out of phase 1`, wrongIn.length === 0, wrongIn.map(r => r.it.drawing_number).join(', '));
   const firstCards = []; const seen = new Set();
   for (const c of [...cards].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))) if (!seen.has(c.item)) { seen.add(c.item); firstCards.push(c); }
@@ -184,7 +184,7 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
     const rem = R.parseRemark(c.remark);
     const lines = (it?.inv || []).map(l => ({ code: l.code, qty: l.qty }));
     const fit = R.fittingSetFor(rem, lines, it?.qty || c.qty);
-    const scope = !label.ok ? 'out of phase 1' : label.kind === 'qu' ? 'QU (2 Dec 2026: her hand-made QU cards differ)' : (rem.fins || fit.fins) ? 'fins' : rem.instructions.length ? 'asked' : null;
+    const scope = !label.ok ? 'out of phase 1' : label.kind === 'qu' ? 'QU (2 Dec 2026: her hand-made QU cards differ)' : label.kind === 'ul' ? 'UL (6 Dec 2026: her UL cards set the cold zone themselves)' : (rem.fins || fit.fins) ? 'fins' : rem.instructions.length ? 'asked' : null;
     const earlier = cards.filter(x => x.item !== c.item && x.td === c.td && R.normaliseDwgNo(x.drawing_number) === R.normaliseDwgNo(c.drawing_number) && String(x.created_at) < String(c.created_at))
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
     const cz = R.coldZoneDefault({ rem, earlierCard: earlier ? { big: earlier.cz, small: earlier.czSmall, no: earlier.no } : null, totalLengthIn: c.totalLengthIn, diaMm: c.td, standardColdZone: E.standardColdZone });
@@ -823,10 +823,21 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
   const t13 = R.totalLengthQU({ uIn: 13, qIn: 4, nippleMm: 26.5, diaMm: 8, outsideWidthMm: 40 });
   const t12 = R.totalLengthQU({ uIn: 12, qIn: 3, nippleMm: 26, diaMm: 8, outsideWidthMm: 38 });
   const none = R.totalLengthQU({ uIn: 12, qIn: 3, nippleMm: 0, diaMm: 8, outsideWidthMm: 38 });
-  ok('12e. QU: PT-QU-12U3Q reads U 12 / Q 3, 11.5U5Q reads 11.5 / 5, a QU without a Q, a UL and a flange QU stay out; a plain U is untouched; totals 2U + 2Q + 2 x nipple (13U4Q + M12 hex 26.5 = 36.09", 12U3Q + M12 round 26 = 32.05", no nipple = 30")',
-    a.ok && a.kind === 'qu' && a.uIn === 12 && a.qIn === 3 && b.ok && b.uIn === 11.5 && b.qIn === 5 && !noQ.ok && !ul.ok && !fq.ok && plain.ok && !plain.kind
+  ok('12e. QU: PT-QU-12U3Q reads U 12 / Q 3, 11.5U5Q reads 11.5 / 5, a QU without a Q and a flange QU stay out (a UL reads as UL); a plain U is untouched; totals 2U + 2Q + 2 x nipple (13U4Q + M12 hex 26.5 = 36.09", 12U3Q + M12 round 26 = 32.05", no nipple = 30")',
+    a.ok && a.kind === 'qu' && a.uIn === 12 && a.qIn === 3 && b.ok && b.uIn === 11.5 && b.qIn === 5 && !noQ.ok && ul.ok && ul.kind === 'ul' && !fq.ok && plain.ok && !plain.kind
       && t13.str === '36.09' && t12.str === '32.05' && none.str === '30' && t13.geo.straight > 0 && t13.nippleExtraIn === 0,
     JSON.stringify([a, noQ.reason, t13.formula]));
+}
+
+// 12f. UL (owner, 6 Dec 2026): "25U7L" = a flat 25" U, both legs bent up 7"; total = 2U + 2L - 2 x (2 - pi/2) x the L bend's outside radius (R11 / R19 on Ø8, R9.5 / R20.5 on Ø11).
+{
+  const L = (d, pc) => R.parseULabel(d, pc);
+  const a = L('PT-ULType-25U7L-1Kw', 'PT-UL'), b = L('PT-ULType-29"U7"L-1.5KW', 'PT-UL'), c = L('PT-UL-47U7.4L-2.5KW', 'PT-UL'), mm = L('PT-UL-650U85L-1.75KW-25SWG', 'PT-UL'), st = L('PT-UL-Straight-2kw', 'PT-UL'), fl = L('PT-Flange-UL-Up-5kw', 'PT-Flange-UL-Up');
+  const t = (u, l, d) => R.totalLengthUL({ uIn: u, lIn: l, diaMm: d }).str;
+  ok('12f. UL: 25U7L / 29"U7"L / 47U7.4L read; 650U85L (mm), UL-Straight and Flange-UL stay out; totals as her sheets: 25U7L 63.36 (63.38), 44U7L 101.36 (101.33), 30U8L 75.36 (75.33), 35U5L 79.36 (79.36); Ø11 R9.5 takes 0.69"',
+    a.ok && a.kind === 'ul' && a.uIn === 25 && a.lIn === 7 && b.ok && b.uIn === 29 && b.lIn === 7 && c.ok && c.lIn === 7.4 && !mm.ok && !st.ok && !fl.ok
+      && t(25, 7, 8) === '63.36' && t(44, 7, 8) === '101.36' && t(30, 8, 8) === '75.36' && t(35, 5, 8) === '79.36' && t(29, 7, 11) === '71.31',
+    JSON.stringify([a, mm.reason, t(25, 7, 8), t(29, 7, 11)]));
 }
 
 // 9e runs on a promise: the summary waits for it.

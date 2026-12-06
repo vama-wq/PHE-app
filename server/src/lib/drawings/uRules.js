@@ -210,6 +210,44 @@ function totalLengthQU({ uIn, qIn, nippleMm = 0, diaMm, outsideWidthMm }) {
     qu: { uIn, qIn, nippleMm: nip } };
 }
 
+
+// ── UL (owner, 6 Dec 2026) ───────────────────────────────────────────────────
+// PT-UL / PT-ULType, "PT-ULType-25U7L-1Kw": a flat U of 25" whose two legs are
+// bent up 90° at the terminal end, each standing 7" (L). U = the U's far end to
+// the outside of the bent-up leg; L = the underside of the flat leg to the tube
+// end. Lengths in inches only (650U85L in mm stays out); L shorter than U.
+function parseULLabel(drawingNumber, productCode, fins = null) {
+  const pc = String(productCode || '').toUpperCase().replace(/[\s_]/g, '-');
+  if (!/^PT-?UL(TYPE)?$/.test(pc)) return null;
+  if (fins) return { ok: false, reason: 'a finned UL (phase 2)' };
+  const up = String(drawingNumber || '').toUpperCase().replace(/[“”″]/g, '"');
+  const m = up.match(/(?:^|[-_\s])(\d+(?:\.\d+)?)\s*"?\s*U\s*(\d+(?:\.\d+)?)\s*"?\s*L(?![A-Z0-9])/);
+  if (!m) return { ok: false, reason: 'a UL without both lengths ("25U7L": the U and the L) in the drawing number' };
+  const uIn = Number(m[1]), lIn = Number(m[2]);
+  if (!(uIn > 0 && uIn < 100) || !(lIn > 0 && lIn < 100)) return { ok: false, reason: `"${m[1]}U${m[2]}L" reads as millimetres (phase 2)` };
+  if (!(lIn < uIn)) return { ok: false, reason: `the L (${m[2]}") is not shorter than the U (${m[1]}")` };
+  return { ok: true, kind: 'ul', uIn, lIn, label: `${m[1]}U${m[2]}L` };
+}
+// The L bend's inside radius: R11 on Ø8 (her UL sheets), R9.5 on Ø11 (owner, 6 Dec 2026).
+const UL_BEND_INNER_MM = { 8: 11, 11: 9.5 };
+// Total length = 2 U + 2 L − 2 × (2 − π/2) × the L bend's outside radius
+// (owner, 6 Dec 2026: "yes build it"): her UL sheets to the hundredth (25U7L
+// 63.38", 44U7L 101.33", 35U5L 79.36", 47U7.4L 108.76"). The geo has what the
+// sheet's checks read: each leg from the tube end to the U bend is L + U less
+// the corner and the U arc.
+function totalLengthUL({ uIn, lIn, diaMm, outsideWidthMm }) {
+  const W = outsideWidthMm || SHAPE_STANDARD[diaMm].outsideWidthMm;
+  const rIn = UL_BEND_INNER_MM[diaMm] ?? 11, rOut = rIn + diaMm, rCLb = rIn + diaMm / 2;
+  const allowMm = 2 * (2 - Math.PI / 2) * rOut;
+  const num = round(2 * uIn + 2 * lIn - allowMm / IN, 2);
+  const cc = W - diaMm, rCL = cc / 2;
+  const formula = `2 × ${trimNum(uIn)}" (U) + 2 × ${trimNum(lIn)}" (L) − ${trimNum(round(allowMm / IN, 2))}" for the two L bends (R${trimNum(rIn)} / R${trimNum(rOut)})`;
+  const straight = (uIn * IN - rCL - diaMm / 2) + (lIn * IN - rOut) - rOut + (Math.PI / 2) * rCLb;
+  const geo = { cc, rCL, straight, clMm: num * IN, insideMm: W - 2 * diaMm, drawingTotalIn: Math.floor(num * 100 + 1e-9) / 100, ul: true };
+  return { str: trimNum(num), num, extraIn: 0, nippleExtraIn: 0, nippleThreadMm: 0, formula, mode: 'ul', drawnULengthMm: uIn * IN, nominalULengthMm: uIn * IN, geo,
+    ul: { uIn, lIn, rIn, rOut, allowMm: round(allowMm, 2) } };
+}
+
 // ── Plain-U label (phase 1) ──────────────────────────────────────────────────
 // "NNU" or "NN"U", decimals allowed, N under 100 — "18U" = 18 inches from the
 // end of the tube to the far end of the U (owner, 14 Nov 2026). nL (UL), nQ (QU),
@@ -227,6 +265,7 @@ function parseULabel(drawingNumber, productCode) {
   const up = dn.toUpperCase();
   const out = (reason) => ({ ok: false, reason });
   { const qu = parseQULabel(drawingNumber, productCode, fins); if (qu) return qu; }
+  { const ul = parseULLabel(drawingNumber, productCode, fins); if (ul) return ul; }
   if (/(^|-)PT-?(QU|QUL|UL|ULTYPE)\b/.test(pc) || /PT[-_]?(QUL?|UL)(TYPE)?[-_]/.test(up)) return out('UL / QU family (phase 2)');
   if (pc && !/^PT-?UTYPE/.test(pc)) return out(`product ${productCode} is not a plain U type`);
   if (/BANK/.test(up)) return out('Bank heater (phase 2)');
@@ -958,7 +997,7 @@ function snapshotDiff(a, b, prefix = '') {
 }
 
 module.exports = {
-  IN, round, trimNum, SHAPE_STANDARD, PHASE1_DIAMETERS, normaliseDwgNo, hasRepeatSuffix, parseULabel, parseQULabel, totalLengthQU, QU_STANDARD,
+  IN, round, trimNum, SHAPE_STANDARD, PHASE1_DIAMETERS, normaliseDwgNo, hasRepeatSuffix, parseULabel, parseQULabel, totalLengthQU, QU_STANDARD, parseULLabel, totalLengthUL, UL_BEND_INNER_MM,
   OPENING_MM, ROLLER_TOL_MM, DEFAULT_ROLLERS, DEFAULT_ROLLERS_SOURCE, INSIDE_SEEN_MM, validateRollers, pickRoller,
   gapToMm, readDwgGap, readRemarkGaps, insideDefault, insideChecks, WIDE_U_TOTAL, widthHistoryFlag, shortDwg,
   normaliseRemark, parseRemark, listShape, setFromList, fittingSetFor, SET_LABEL, FITTING_ORDER, RULED_SETS,
