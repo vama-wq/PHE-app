@@ -277,6 +277,8 @@ function unreadWords(t, read, { nipple, heavy }) {
     const w = m[0];
     if (READ_WORDS.has(w)) continue;
     if ((nipple && /^M1[246]$/.test(w)) || (heavy && w === 'M6')) continue;
+    // "M12 Brass Nipple Hex" / "- Round": the nipple's kind, read from the list (6 Dec 2026).
+    if (nipple && /^(HEX|ROUND)$/.test(w)) continue;
     out.push(w);
   }
   return [...new Set(out)];
@@ -381,6 +383,7 @@ const SET_LABEL = {
   nut_washer: 'Nut Washer', ceramic_nut: 'One Ceramic + One Nut', ceramic_only: 'One Ceramic only',
   heavy_pin: 'Heavy Terminal Pin', nut_washer_brackets: 'Nut washer + MS Brackets',
   nipple: 'Brass Nipple', nipple_ceramic_nut: 'Brass Nipple + One Ceramic + One Nut',
+  nipple_heavy_pin: 'Brass Nipple + Heavy Terminal Pin',
 };
 // The terminal end, from the tube outward, as each set is drawn. Only the nut
 // washer order is the owner's: "ESB → SS nut → washer → washer → SS nut"
@@ -395,6 +398,8 @@ const FITTING_ORDER = {
   nut_washer_brackets: ['bracket (clamp) on the legs', 'ESB', 'SS nut', 'washer', 'washer', 'SS nut'],
   nipple: ['brass nipple (with washer, washer, nipple nut on its thread)', 'ESB', 'SS nut', 'washer', 'washer', 'SS nut'],
   nipple_ceramic_nut: ['brass nipple', 'ESB', 'ceramic', 'nut'],
+  // A nipple on the tube and the heavy terminal pin set on the pin end (6 Dec 2026).
+  nipple_heavy_pin: ['brass nipple (with washer, washer, nipple nut on its thread)', 'ESB', 'heavy terminal pin (M6) on the pin end', 'washer', 'washer', 'M6 nut'],
 };
 // The heavy terminal pin set, per heater (owner, 16 Nov 2026).
 const HEAVY_SET = { hvpin: 2, hvnut: 2, hvwasher: 4 };
@@ -421,6 +426,7 @@ function listShape(lines, qty) {
 }
 
 function setFromList(ls) {
+  if (ls.nipple > 0 && ls.hvpin > 0) return 'nipple_heavy_pin';
   if (ls.nipple > 0) return ls.washer >= 3.5 ? 'nipple' : 'nipple_ceramic_nut';
   if (ls.hvpin > 0) return 'heavy_pin';
   if (ls.bracket > 0 && ls.washer > 0) return 'nut_washer_brackets';
@@ -434,7 +440,8 @@ function fittingSetFor(rem, lines, qty) {
   const w = rem.words || {};
   const ls = listShape(lines, qty);
   let set = null;
-  if (w.nipple) set = (w.ceramic || (w.nut && !w.nutWasher)) ? 'nipple_ceramic_nut' : 'nipple';
+  if (w.nipple && w.heavy) set = 'nipple_heavy_pin';
+  else if (w.nipple) set = (w.ceramic || (w.nut && !w.nutWasher)) ? 'nipple_ceramic_nut' : 'nipple';
   else if (w.heavy) set = 'heavy_pin';
   else if (w.clamps) set = 'nut_washer_brackets';
   else if (w.ceramic && (w.ceramicOnly || !w.nut)) set = 'ceramic_only';
@@ -445,6 +452,8 @@ function fittingSetFor(rem, lines, qty) {
   const nipple = set && set.startsWith('nipple') ? ((rem.nipple && rem.nipple !== 'unknown') ? rem.nipple : ls.nippleSize) : null;
   // A bare nipple remark takes its pin end from the list: 4 + 4 nut washer, else ceramic + nut.
   if (set === 'nipple' && from === 'remark' && ls.nipple > 0 && ls.washer < 3.5 && ls.nut > 0) set = 'nipple_ceramic_nut';
+  // A nipple remark on a list with a heavy terminal pin: the pin end is the heavy set.
+  if (set === 'nipple' && from === 'remark' && ls.nipple > 0 && ls.hvpin > 0) set = 'nipple_heavy_pin';
   const notes = [];
   const n = (cond, msg) => { if (cond) notes.push(msg); };
   if (set && lines && lines.length) {
@@ -458,10 +467,10 @@ function fittingSetFor(rem, lines, qty) {
       n(ls.washer > 0, `"One Ceramic + One Nut" takes no washers; the list has ${round(ls.washer, 2)} per heater`);
     }
     if (set === 'ceramic_only') n(ls.nut > 0 || ls.washer > 0, `"One Ceramic only" takes no nuts or washers; the list has ${round(ls.nut, 2)} nuts, ${round(ls.washer, 2)} washers per heater`);
-    if (set === 'heavy_pin') n(!(ls.hvpin > 0), 'the remark says heavy terminal pin but the list has no heavy terminal pin');
+    if (set === 'heavy_pin' || set === 'nipple_heavy_pin') n(!(ls.hvpin > 0), 'the remark says heavy terminal pin but the list has no heavy terminal pin');
     // The heavy terminal pin set (owner, 16 Nov 2026): "Heavy Terminal Pin 2 per
     // element, Heavy Terminal Nut 2 per Element, Heavy terminal Washer 4 per Element".
-    if (set === 'heavy_pin' && ls.hvpin > 0) {
+    if ((set === 'heavy_pin' || set === 'nipple_heavy_pin') && ls.hvpin > 0) {
       for (const [k, want, what] of [['hvpin', HEAVY_SET.hvpin, 'heavy terminal pins'], ['hvnut', HEAVY_SET.hvnut, 'heavy terminal nuts'], ['hvwasher', HEAVY_SET.hvwasher, 'heavy terminal washers']]) {
         n(Math.abs(ls[k] - want) >= 0.01, `"Heavy Terminal Pin" takes ${want} ${what} per heater (Ms. Vama, 16 Nov 2026); the list has ${round(ls[k], 2)}`);
       }
@@ -492,6 +501,7 @@ function fixtureText(set, rem, nipple, lines, fins = null) {
     case 'nut_washer_brackets': text = 'Nut washer + MS Brackets'; break;
     case 'nipple': text = `${nipple || 'M12'} Brass Nipple${rnd}`; break;
     case 'nipple_ceramic_nut': text = `${nipple || 'M12'} Brass Nipple${rnd} + One Ceramic + One Nut`; break;
+    case 'nipple_heavy_pin': text = `${nipple || 'M12'} Brass Nipple${rnd} + ${w.m6 ? 'M6 ' : ''}Heavy Terminal Pin`; break;
     default: text = '';
   }
   if (!fins || !fins.finned) return text;
@@ -577,7 +587,7 @@ function coldZoneDefault({ rem, earlierCard, totalLengthIn, diaMm, standardColdZ
 function pinDefault({ rem, set, coldZone, enginePin }) {
   const plus1 = coldZone.big + 1;
   if (rem && rem.studOutside) return { big: plus1, small: coldZone.small + 1, override: true, source: 'cold zone + 1" — the remark asks for a 1" stud outside the heater' };
-  if (set === 'heavy_pin' && rem && rem.coldZoneIn != null && enginePin !== plus1) return { big: plus1, small: coldZone.small + 1, override: true, source: 'cold zone + 1" — heavy terminal pin with the remark\'s cold zone (as on her card for item 2215)' };
+  if ((set === 'heavy_pin' || set === 'nipple_heavy_pin') && rem && rem.coldZoneIn != null && enginePin !== plus1) return { big: plus1, small: coldZone.small + 1, override: true, source: 'cold zone + 1" — heavy terminal pin with the remark\'s cold zone (as on her card for item 2215)' };
   return { big: enginePin, small: null, override: false, source: 'the job card engine (from the cold zone)' };
 }
 

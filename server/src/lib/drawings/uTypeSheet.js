@@ -57,6 +57,7 @@ const FITTING_SETS = {
   nut_washer_brackets: { label: 'Nut Washer + Brackets', pin: ['nut', 'washer', 'washer', 'nut'], tube: ['bracket'] },
   nipple:              { label: 'Brass Nipple + Nut Washer', pin: ['nut', 'washer', 'washer', 'nut'], tube: ['nipple', 'nipwasher', 'nipwasher', 'nipnut'] },
   nipple_ceramic_nut:  { label: 'Brass Nipple + One Ceramic + One Nut', pin: ['ceramic', 'nut'], tube: ['nipple'] },
+  nipple_heavy_pin:    { label: 'Brass Nipple + Heavy Terminal Pin', pin: ['hvpin', 'hvwasher', 'hvwasher', 'hvnut'], tube: ['nipple', 'nipwasher', 'nipwasher', 'nipnut'] },
 };
 
 // Sizes in real millimetres: t along the pin / tube, h across it.
@@ -875,7 +876,7 @@ function renderUTypeSheet(spec) {
     }
     // dimensions above: U, Q
     const yU = yC - Rq - 11, yQ = yC - Rq - 5;
-    out.push(K.dimH(xN, xO, yU, `${n1(uMm)} (${String(qu.uIn)}") U — LOOP'S OUTER END TO THE NIPPLE'S INNER FACE`, { fromY1: yC - rq - nipH * sq / 2, fromY2: yC - Rq, size: 2.5 }));
+    out.push(K.dimH(xN, xO, yU, `${n1(uMm)} (${String(qu.uIn)}") U — LOOP'S OUTER END TO THE ${nipMm > 0 ? 'NIPPLE\'S INNER FACE' : 'TUBE END'}`, { fromY1: yC - rq - nipH * sq / 2, fromY2: yC - Rq, size: 2.5 }));
     out.push(K.dimH(xL, xO, yQ, `${n1(qMm)} (${String(qu.qIn)}") Q — THE LOOP`, { fromY1: yC - Rq, fromY2: yC - Rq, size: 2.5 }));
     // widths: outside right of the loop, inside between the legs
     out.push(K.dimV(yC - Rq, yC + Rq, xO + 5, `${fmt(woutQ)} OUTSIDE`, { fromX1: xO, fromX2: xO, size: 2.5 }));

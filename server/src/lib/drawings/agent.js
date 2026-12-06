@@ -688,8 +688,8 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   // Detail D for this set, from the list where it says more than the set's default.
   const FS = U.FITTING_SETS[set] || { pin: [], tube: [] };
   let pinRoles = [...FS.pin], tubeRoles = [...FS.tube];
-  if (set === 'heavy_pin' && ls.nut > 0) pinRoles = ['nut', ...pinRoles];
-  if (set === 'nipple' && lines.length) {
+  if ((set === 'heavy_pin' || set === 'nipple_heavy_pin') && ls.nut > 0) pinRoles = ['nut', ...pinRoles];
+  if ((set === 'nipple' || set === 'nipple_heavy_pin') && lines.length) {
     const w = Math.min(2, Math.round(ls.nipwasher / 2));
     tubeRoles = ['nipple', ...Array(w).fill('nipwasher'), ...(ls.nipnut > 0 ? ['nipnut'] : [])];
   }
@@ -701,9 +701,9 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   if (nutC?.nuts) { let k = 0; stack.forEach((s, i) => { if (s === 'SS nut') stack[i] = nutWord(nutC.nuts[k++]); }); }
   // A nut under a heavy pin is drawn in Detail D (the list's first nut line):
   // the note names it too (review, 16 Nov 2026).
-  if (set === 'heavy_pin' && pinRoles[0] === 'nut' && stack[0] === 'ESB') {
+  if ((set === 'heavy_pin' || set === 'nipple_heavy_pin') && pinRoles[0] === 'nut' && stack.includes('ESB')) {
     const n1 = parts.find(x => x.role === 'nut');
-    stack.splice(1, 0, n1 && /^NUT-BR-/i.test(String(n1.code)) ? 'brass nut' : 'nut');
+    stack.splice(stack.indexOf('ESB') + 1, 0, n1 && /^NUT-BR-/i.test(String(n1.code)) ? 'brass nut' : 'nut');
   }
   // A finned U's brackets sit where her answers put them (1.5" in), clamped in
   // their slots — not first on the terminal end: the notes say where.
