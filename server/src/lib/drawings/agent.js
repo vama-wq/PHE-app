@@ -518,8 +518,28 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   let cz = R.coldZoneDefault({ rem, earlierCard: earlier ? { big: earlier.cz, small: earlier.cz_small, no: earlier.job_card_no } : null,
     totalLengthIn: totalForCard, diaMm: d, standardColdZone: E.standardColdZone });
   const czBigAns = num('cold_zone_in'), czSmallAns = num('cold_zone_small_in');
+  // UL (owner, 7 Dec 2026): the pin must not end in the L bend; the watt density
+  // for the heater's use picks which side of the bend it ends. Never a block.
+  let ulCz = null;
+  if (isUL) {
+    const app = R.applicationOf({ fins: fins.finned, tubeMaterial: item.tube_material, lines: lineCodes });
+    const minCz = E.standardColdZone(0, d).coldZoneIn;
+    ulCz = { app, ...R.ulColdZone({ czIn: cz.big, lIn, rIn: TL.ul.rIn, rOut: TL.ul.rOut, diaMm: d, totalIn: TL.num, watts: Number(item.wattage), app: app.key, minCzIn: minCz }) };
+    if (ulCz.moved && czBigAns == null && czSmallAns == null) {
+      cz = { big: ulCz.czIn, small: ulCz.czIn, override: true,
+        source: `${cz.source} moved to ${R.trimNum(ulCz.czIn)}" — the pin would end in the L bend (${R.trimNum(ulCz.bend.start)}"–${R.trimNum(ulCz.bend.end)}" from the tube end) and break when bent; ${ulCz.pick.side}, ${R.trimNum(ulCz.pick.load)} W/cm² (${ulCz.range.label}: usual up to ${ulCz.range.normal}, upper ${ulCz.range.upper})` };
+    }
+  }
   if (czBigAns != null || czSmallAns != null) {
     cz = { big: czBigAns ?? cz.big, small: czSmallAns ?? czBigAns ?? cz.small, source: 'your answer', override: true };
+  }
+  if (ulCz) {
+    const bz = ulCz.bend, endsIn = (v) => v > bz.start - R.UL_PIN_CLEAR_IN && v < bz.end + R.UL_PIN_CLEAR_IN;
+    if (endsIn(cz.big) || endsIn(cz.small)) p.flags.push(`the cold zone ${R.trimNum(cz.big)}" ends in the L bend (${R.trimNum(bz.start)}"–${R.trimNum(bz.end)}" from the tube end) — the pin may break when it is bent`);
+    const ld = R.surfaceLoad({ watts: Number(item.wattage), diaMm: d, totalIn: TL.num, czBigIn: cz.big, czSmallIn: cz.small });
+    if (ld > ulCz.range.upper) p.flags.push(`watt density ${R.trimNum(ld)} W/cm² is above ${ulCz.range.upper} W/cm², the highest on your ${ulCz.range.label} cards (${ulCz.app.why})`);
+    else if (ld > ulCz.range.normal) p.flags.push(`watt density ${R.trimNum(ld)} W/cm² is above the usual ${ulCz.range.normal} W/cm² for ${ulCz.range.label} heaters (${ulCz.app.why}) — within your upper ${ulCz.range.upper}`);
+    if (ulCz.moved && cz.source === 'your answer') p.flags.push(`the app would put the cold zone at ${R.trimNum(ulCz.czIn)}" to clear the L bend; your answer keeps ${R.trimNum(cz.big)}"`);
   }
   // Pin: the engine's from the cold zone, or cold zone + 1" when the remark asks
   // a stud outside; her answer wins (and is sent as an override only when it

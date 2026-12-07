@@ -248,6 +248,60 @@ function totalLengthUL({ uIn, lIn, diaMm, outsideWidthMm }) {
     ul: { uIn, lIn, rIn, rOut, allowMm: round(allowMm, 2) } };
 }
 
+
+// ── Watt density by application, and the UL cold zone (owner, 7 Dec 2026) ───
+// "Build an actual usable range which can not stop work on ULs and can help
+// you decide on the terminal pin — as per application". From her 153 app-made
+// cards (Sep–Dec 2026): air / oven heaters (finned, Incoloy, the SS nut-washer
+// ULs) average 3.8–4.2 W/cm², 90 % under 4.9, highest 6.9; liquid heaters
+// (nipple, flanged, copper) average 7.9–9.7, 90 % under 12–14.6, highest 15.4.
+// normal = where most of her cards sit; upper = her own highest, rounded.
+// Never a block: the range only picks the cold zone and raises a flag.
+const LOAD_RANGES = {
+  air: { label: 'air / oven', normal: 5, upper: 7 },
+  liquid: { label: 'liquid immersion', normal: 11, upper: 15 },
+};
+// The heater's use, from what the app knows: fins or an Incoloy tube = air;
+// a brass nipple or a copper tube = liquid; otherwise air (her SS nut-washer ULs).
+function applicationOf({ fins, tubeMaterial, lines }) {
+  const codes = (lines || []).map(l => String(l.code || '').toUpperCase());
+  if (fins) return { key: 'air', why: 'fins on the heater' };
+  if (codes.some(c => /^NIP-/.test(c))) return { key: 'liquid', why: 'a brass nipple on the list' };
+  if (/CU|COP/i.test(String(tubeMaterial || ''))) return { key: 'liquid', why: 'a copper tube' };
+  if (/INC/i.test(String(tubeMaterial || ''))) return { key: 'air', why: 'an Incoloy tube' };
+  return { key: 'air', why: 'no nipple, fins or copper — taken as air / oven, as her SS nut-washer ULs' };
+}
+const surfaceLoad = ({ watts, diaMm, totalIn, czBigIn, czSmallIn }) => {
+  const heatedCm = (Number(totalIn) - Number(czBigIn) - Number(czSmallIn)) * 2.54;
+  return heatedCm > 0 ? round(Number(watts) / (Math.PI * (diaMm / 10) * heatedCm), 2) : Infinity;
+};
+// Where the L bend sits, in inches from the tube end along the tube: the
+// bent-up leg runs straight for L − R(out), then the 90° arc on the centreline.
+function ulBendZone({ lIn, rIn, rOut, diaMm }) {
+  const start = (lIn * IN - rOut) / IN, arc = ((Math.PI / 2) * (rIn + diaMm / 2)) / IN;
+  return { start: round(start, 2), end: round(start + arc, 2) };
+}
+const UL_PIN_CLEAR_IN = 0.5;   // her 20U2L card kept 3" with the bend ending at 2.12"
+// The cold zone (= the pin inside the tube) must end clear of the L bend: a pin
+// that ends in the bend breaks there when it is bent (owner, 7 Dec 2026). When
+// it would: L + 3" (her 25U7L / 44U7L cards: 7" → 10") if the watt density
+// stays within the application's upper figure, else the pin ends before the
+// bend (never under the Ø's minimum); if neither fits, L + 3" with a flag.
+function ulColdZone({ czIn, lIn, rIn, rOut, diaMm, totalIn, watts, app, minCzIn }) {
+  const bz = ulBendZone({ lIn, rIn, rOut, diaMm });
+  const lo = bz.start - UL_PIN_CLEAR_IN, hi = bz.end + UL_PIN_CLEAR_IN;
+  const range = LOAD_RANGES[app] || LOAD_RANGES.air;
+  const load = (cz) => surfaceLoad({ watts, diaMm, totalIn, czBigIn: cz, czSmallIn: cz });
+  const inBend = czIn > lo && czIn < hi;
+  const res = { bend: bz, range, czIn, moved: false, inBend, loadAt: load(czIn), options: [] };
+  if (!inBend) return res;
+  const long = round(lIn + 3, 2), short = Math.floor(lo);
+  res.options.push({ czIn: long, load: load(long), side: 'past the bend' });
+  if (short >= minCzIn) res.options.push({ czIn: short, load: load(short), side: 'before the bend' });
+  const pick = res.options[0].load <= range.upper ? res.options[0] : (res.options[1] || res.options[0]);
+  return { ...res, czIn: pick.czIn, moved: true, pick, loadAt: pick.load, overUpper: pick.load > range.upper };
+}
+
 // ── Plain-U label (phase 1) ──────────────────────────────────────────────────
 // "NNU" or "NN"U", decimals allowed, N under 100 — "18U" = 18 inches from the
 // end of the tube to the far end of the U (owner, 14 Nov 2026). nL (UL), nQ (QU),
@@ -997,7 +1051,7 @@ function snapshotDiff(a, b, prefix = '') {
 }
 
 module.exports = {
-  IN, round, trimNum, SHAPE_STANDARD, PHASE1_DIAMETERS, normaliseDwgNo, hasRepeatSuffix, parseULabel, parseQULabel, totalLengthQU, QU_STANDARD, parseULLabel, totalLengthUL, UL_BEND_INNER_MM,
+  IN, round, trimNum, SHAPE_STANDARD, PHASE1_DIAMETERS, normaliseDwgNo, hasRepeatSuffix, parseULabel, parseQULabel, totalLengthQU, QU_STANDARD, parseULLabel, totalLengthUL, UL_BEND_INNER_MM, LOAD_RANGES, applicationOf, surfaceLoad, ulBendZone, ulColdZone, UL_PIN_CLEAR_IN,
   OPENING_MM, ROLLER_TOL_MM, DEFAULT_ROLLERS, DEFAULT_ROLLERS_SOURCE, INSIDE_SEEN_MM, validateRollers, pickRoller,
   gapToMm, readDwgGap, readRemarkGaps, insideDefault, insideChecks, WIDE_U_TOTAL, widthHistoryFlag, shortDwg,
   normaliseRemark, parseRemark, listShape, setFromList, fittingSetFor, SET_LABEL, FITTING_ORDER, RULED_SETS,

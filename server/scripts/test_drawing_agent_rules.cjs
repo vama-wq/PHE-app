@@ -840,6 +840,19 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
     JSON.stringify([a, mm.reason, t(25, 7, 8), t(29, 7, 11)]));
 }
 
+// 12g. UL cold zone (owner, 7 Dec 2026): the pin never ends in the L bend; the watt density for the use picks the side; never a block.
+{
+  const t25 = R.totalLengthUL({ uIn: 25, lIn: 7, diaMm: 8 }), t20 = R.totalLengthUL({ uIn: 20, lIn: 2, diaMm: 11 }), t12 = R.totalLengthUL({ uIn: 12, lIn: 7, diaMm: 8 });
+  const a = R.ulColdZone({ czIn: 7, lIn: 7, rIn: 11, rOut: 19, diaMm: 8, totalIn: t25.num, watts: 1000, app: 'air', minCzIn: 2 });
+  const b = R.ulColdZone({ czIn: 3, lIn: 2, rIn: 9.5, rOut: 20.5, diaMm: 11, totalIn: t20.num, watts: 1500, app: 'air', minCzIn: 3 });
+  const c = R.ulColdZone({ czIn: 7, lIn: 7, rIn: 11, rOut: 19, diaMm: 8, totalIn: t12.num, watts: 2000, app: 'air', minCzIn: 2 });
+  const L = (x) => R.applicationOf(x).key;
+  ok('12g. UL cold zone: 25U7L 7" (in the bend 6.25–7.18") goes to 10" at 3.61 W/cm² as on her card; 20U2L keeps 3" (clear of 1.19–2.12") as on her card; a hot 12U7L 2 kW goes before the bend (5") and is flagged over 7 W/cm²; use: fins / Incoloy = air, nipple / copper = liquid, else air',
+    a.moved && a.czIn === 10 && a.bend.start === 6.25 && a.bend.end === 7.18 && !b.moved && b.czIn === 3 && c.moved && c.czIn === 5 && c.overUpper
+      && L({ fins: true }) === 'air' && L({ tubeMaterial: 'TUB-INC-038-T06' }) === 'air' && L({ lines: [{ code: 'NIP-BR-M12-HEX' }] }) === 'liquid' && L({ tubeMaterial: 'TUB-CU-038-T06' }) === 'liquid' && L({}) === 'air',
+    JSON.stringify([a.czIn, b.czIn, c.czIn, c.loadAt]));
+}
+
 // 9e runs on a promise: the summary waits for it.
 setImmediate(() => setTimeout(() => {
   console.log(failed ? `\n${failed} CHECK(S) FAILED` : '\nALL PASS');
