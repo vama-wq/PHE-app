@@ -921,13 +921,34 @@ function renderUTypeSheet(spec) {
     const yH = yBase - dp / 2, xc = xT + rOut * su, yc = yBase - rOut * su, rr = rCLb * su;
     out.push(tubeP(`M${f(xO - dp / 2)},${f(yH)} L${f(xc)},${f(yH)} A${f(rr)},${f(rr)} 0 0 1 ${f(xV)},${f(yc)} L${f(xV)},${f(yTop)}`));
     out.push(K.circle(xO - dp / 2, yH, dp / 2, { fill: C.heated, stroke: C.sheath, sw: 0.3 }));
-    const czLen = Math.min(card.coldZoneBigIn * 25.4 * su, Math.max(0, yc - yTop));
-    if (czLen > 0) out.push(coldP(`M${f(xV)},${f(yTop)} L${f(xV)},${f(yTop + czLen)}`));
+    // The cold zone (owner, 7 Dec 2026: "how have you shown what the cold zone and
+    // heat zone is?"): painted along the tube from the tube end — up the leg, round
+    // the L bend, onto the flat leg — to where the pin ends; marked and labelled.
+    const czMm = Number(card.coldZoneBigIn) * 25.4;
+    const vS = lMm - rOut, arcL = (Math.PI / 2) * rCLb;
+    let czPath = `M${f(xV)},${f(yTop)} L${f(xV)},${f(yTop + Math.min(czMm, vS) * su)}`, xCz = xV, yCz = yTop + Math.min(czMm, vS) * su, czWhere = 'leg';
+    if (czMm > vS) {
+      const fr = Math.min(1, (czMm - vS) / arcL), th = Math.PI - (Math.PI / 2) * fr;
+      xCz = xc + rr * Math.cos(th); yCz = yc + rr * Math.sin(th);
+      czPath += ` A${f(rr)},${f(rr)} 0 0 0 ${f(xCz)},${f(yCz)}`; czWhere = 'bend';
+      if (czMm > vS + arcL) { xCz = xc + (czMm - vS - arcL) * su; yCz = yH; czPath += ` L${f(xCz)},${f(yH)}`; czWhere = 'flat'; }
+    }
+    out.push(coldP(czPath));
+    const heatedMm = geo.clMm - (Number(card.coldZoneBigIn) + Number(card.coldZoneSmallIn)) * 25.4;
     out.push(K.rect(xV - (pinDia * su) / 2, yTop - 25.4 * su, pinDia * su, 25.4 * su, { fill: C.pin, stroke: '#444', sw: 0.2 }));
-    out.push(K.text(xO, yH - dp / 2 - 2.5, 'SIDE VIEW', { size: 2.3, weight: 700, color: '#555', anchor: 'end' }));
+    out.push(K.text(xO, yTop + 3, 'SIDE VIEW', { size: 2.3, weight: 700, color: '#555', anchor: 'end' }));
     out.push(K.dimV(yTop, yBase, xT - 8, `${n1(lMm)} (${String(ul.lIn)}") L`, { fromX1: xV, fromX2: xT, size: 2.4 }));
     out.push(K.dimH(xT, xO, yBase + 5.5, `${n1(uMm)} (${String(ul.uIn)}") U — FAR END TO THE OUTSIDE OF THE BENT-UP LEG`, { fromY1: yBase, fromY2: yBase, above: false, size: 2.4 }));
-    out.push(K.leader(xc - rr * 0.72, yc + rr * 0.72, xT + 26, yc - 6, `L BEND R${fmt(rIn)} INSIDE / R${fmt(rOut)} OUTSIDE`, { size: 2.2 }));
+    // Three labels stacked right of the bent-up leg, above the flat leg, each
+    // with its leader: the L bend, where the pin ends (cold zone), the heated zone.
+    const xLab = xT + 30, rowY = (k) => yH - dp / 2 - 3 - (2 - k) * 4.6;
+    out.push(K.leader(xc - rr * 0.72, yc + rr * 0.72, xLab, rowY(0), `L BEND R${fmt(rIn)} INSIDE / R${fmt(rOut)} OUTSIDE`, { size: 2.1, side: 'right' }));
+    const czLbl = `${n1(czMm)} (${fmt(card.coldZoneBigIn)}") COLD ZONE — PIN ENDS HERE${czWhere === 'bend' ? ' (IN THE L BEND)' : ', CLEAR OF THE L BEND'}`;
+    if (czWhere === 'leg') out.push(K.line(xV - dp, yCz, xV + dp, yCz, { w: 0.45, color: C.blue }));
+    else out.push(K.line(xCz, yH - dp, xCz, yH + dp, { w: 0.45, color: C.blue }));
+    out.push(K.leader(xCz, yCz, Math.max(xLab, xCz + 6), rowY(1), czLbl, { size: 2.1, color: C.blue, side: 'right' }));
+    const xHz = (czWhere === 'flat' ? xCz : xc) + ((xO - (czWhere === 'flat' ? xCz : xc)) * 0.55);
+    out.push(K.leader(xHz, yH - dp / 2, xHz + 4, rowY(2), `HEATED ZONE ≈ ${n1(heatedMm)} (${fmt(Math.round((heatedMm / 25.4) * 100) / 100)}") ALONG THE TUBE — COIL INSIDE`, { size: 2.1, side: 'right' }));
     // the terminal end ring (Detail D) round the top of the bent-up leg
     out.push(K.ellipse(xV, yTop - 6, 9, 9, { stroke: C.blue, sw: 0.3, dash: '1.6 0.9' }));
     out.push(K.text(xV + 10.5, yTop - 13, 'D', { size: 3.3, weight: 700, color: C.blue }));
@@ -935,6 +956,7 @@ function renderUTypeSheet(spec) {
     const hU = (ccU / 2) * su, xb = xO - ((ccU / 2) + dq / 2) * su;
     out.push(K.text(xT + 8, yTv - hU - dp / 2 - 2.2, 'TOP VIEW', { size: 2.3, weight: 700, color: '#555' }));
     out.push(tubeP(`M${f(xV)},${f(yTv - hU)} L${f(xb)},${f(yTv - hU)} A${f(hU)},${f(hU)} 0 0 1 ${f(xb)},${f(yTv + hU)} L${f(xV)},${f(yTv + hU)}`));
+    if (xCz > xV + 0.2) for (const sy of [-1, 1]) out.push(coldP(`M${f(xV)},${f(yTv + sy * hU)} L${f(xCz)},${f(yTv + sy * hU)}`));
     for (const sy of [-1, 1]) {
       out.push(K.circle(xV, yTv + sy * hU, dp / 2 + 0.3, { fill: C.cold, stroke: C.sheath, sw: 0.3 }));
       out.push(K.circle(xV, yTv + sy * hU, Math.max(0.35, (pinDia * su) / 2), { fill: C.pin, stroke: '#444', sw: 0.15 }));
