@@ -868,7 +868,7 @@ function buildSheetSpec(c, { production, confirmed }) {
   const heatedIn = heatedMm / 25.4;
   const load = card.wattage / (Math.PI * (d / 10) * (heatedMm / 10));
   const nominalMm = TL.nominalULengthMm, drawnMm = TL.drawnULengthMm;
-  const czShort = cz.source.startsWith('the remark') ? 'from the remark' : cz.source.startsWith('the earlier') ? 'as the earlier card' : cz.source === 'your answer' ? 'Ms. Vama' : `the Ø${d} standard`;
+  const czShort = /moved to .* the L bend/.test(cz.source) ? 'moved clear of the L bend' : cz.source.startsWith('the remark') ? 'from the remark' : cz.source.startsWith('the earlier') ? 'as the earlier card' : cz.source === 'your answer' ? 'Ms. Vama' : `the Ø${d} standard`;
   const tbDate = `${today.slice(8, 10)}.${today.slice(5, 7)}.${today.slice(0, 4)}`;
   // The shape, with where the inside came from (R-a … R-e).
   const t2 = R.trimNum;
