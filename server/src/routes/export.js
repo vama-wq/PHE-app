@@ -170,7 +170,7 @@ router.get('/finished-goods', authenticate, async (req, res) => {
 });
 
 // ── Customers ─────────────────────────────────────────────────────────────────
-router.get('/customers', authenticate, authorize('owner', 'admin'), async (req, res) => {
+router.get('/customers', authenticate, authorize('owner', 'admin', 'accounts'), async (req, res) => {
   const rows = await getDB().all(`
     SELECT customer_code, name, contact_person, phone, email, address, notes, created_at
     FROM customers ORDER BY customer_code

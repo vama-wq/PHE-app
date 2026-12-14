@@ -134,7 +134,7 @@ export default function App() {
           } />
 
           <Route path="customers" element={
-            <ProtectedRoute roles={['admin','owner']} module="customers">
+            <ProtectedRoute roles={['admin','owner','accounts']} module="customers">
               <CustomerList />
             </ProtectedRoute>
           } />

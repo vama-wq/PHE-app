@@ -30,7 +30,7 @@ export const NAV_ITEMS = [
   { id: 'petty-cash',    to: '/petty-cash',    icon: Wallet,          label: 'Account Statement', roles: ['owner','accounts'], badge: 'petty-cash' },
   { id: 'payroll',       to: '/payroll',       icon: Banknote,        label: 'Payroll',         roles: ['owner','accounts'], badge: 'payroll' },
   { id: 'suppliers',     to: '/suppliers',     icon: Building2,       label: 'Suppliers',       roles: ['owner','admin','accounts'], badge: 'suppliers' },
-  { id: 'customers',     to: '/customers',     icon: Users,           label: 'Customers',       roles: ['admin','owner'], badge: 'customers' },
+  { id: 'customers',     to: '/customers',     icon: Users,           label: 'Customers',       roles: ['admin','owner','accounts'], badge: 'customers' },
   { id: 'prospecting',   to: '/prospecting',   icon: Target,          label: 'Prospecting',     roles: ['owner','admin','accounts'], badge: 'prospecting' },
   { id: 'products',      to: '/products',      icon: Box,             label: 'Products',        roles: null, badge: 'products' },
   { id: 'reports',       to: '/reports',       icon: BarChart2,       label: 'Reports',         roles: null, badge: 'reports' },

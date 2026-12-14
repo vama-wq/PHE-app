@@ -14,6 +14,9 @@ export default function CustomerList() {
   const [showNew, setShowNew] = useState(false);
   const [selected, setSelected] = useState(null);
   const [showImport, setShowImport] = useState(false);
+  // Accounts see the customers but do not add or change them (owner, 14 Dec 2026).
+  const { user } = useAuthStore();
+  const viewOnly = user?.role === 'accounts';
 
   const load = () => api.get('/customers').then(r => { setCustomers(r.data); setFiltered(r.data); }).finally(() => setLoading(false));
   useEffect(() => { load(); }, []);
@@ -28,7 +31,7 @@ export default function CustomerList() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Customers</h1>
           <p className="text-xs text-orange-600 bg-orange-50 px-2 py-1 rounded mt-1 inline-block">
-            🔒 Visible to Admin & Owner only
+            🔒 Visible to Admin, Owner and Accounts{viewOnly ? ' · view only' : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -36,11 +39,11 @@ export default function CustomerList() {
             onClick={() => downloadExcel('customers', 'customers.xlsx')}>
             <Download size={15} /> Export Excel
           </button>
-          <button className="btn-secondary flex items-center gap-1.5 text-sm"
+          {!viewOnly && <button className="btn-secondary flex items-center gap-1.5 text-sm"
             onClick={() => setShowImport(true)}>
             <Upload size={15} /> Import Excel
-          </button>
-          <button className="btn-primary" onClick={() => setShowNew(true)}><Plus size={16} /> Add Customer</button>
+          </button>}
+          {!viewOnly && <button className="btn-primary" onClick={() => setShowNew(true)}><Plus size={16} /> Add Customer</button>}
         </div>
       </div>
 
@@ -78,6 +81,7 @@ export default function CustomerList() {
 
 function CustomerModal({ customer, onClose, onSave, onDelete }) {
   const { user } = useAuthStore();
+  const viewOnly = user?.role === 'accounts';
   const [f, setF] = useState(customer || {
     customer_code: '', name: '', contact_person: '', phone: '', email: '',
     billing_address: '', shipping_address: '', gst_no: '', notes: '',
@@ -108,8 +112,9 @@ function CustomerModal({ customer, onClose, onSave, onDelete }) {
   };
 
   return (
-    <Modal open title={customer ? `Edit — ${customer.customer_code}` : 'Add Customer'} onClose={onClose} size="lg">
+    <Modal open title={customer ? `${viewOnly ? 'Customer' : 'Edit'} — ${customer.customer_code}` : 'Add Customer'} onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} className="space-y-4">
+        <fieldset disabled={viewOnly} className="space-y-4">
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="label">Customer Code <span className="text-red-500">*</span></label>
@@ -171,6 +176,7 @@ function CustomerModal({ customer, onClose, onSave, onDelete }) {
             </div>
           </div>
         </div>
+        </fieldset>
         {error && <p className="text-red-600 text-sm bg-red-50 px-3 py-2 rounded-lg">{error}</p>}
         <div className="flex gap-3 pt-2">
           {customer && user?.role === 'owner' && (
@@ -178,8 +184,8 @@ function CustomerModal({ customer, onClose, onSave, onDelete }) {
               <Trash2 size={14} /> Delete
             </button>
           )}
-          <button type="button" className="btn-secondary flex-1" onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn-primary flex-1" disabled={saving}>{saving ? 'Saving...' : customer ? 'Update' : 'Add Customer'}</button>
+          <button type="button" className="btn-secondary flex-1" onClick={onClose}>{viewOnly ? 'Close' : 'Cancel'}</button>
+          {!viewOnly && <button type="submit" className="btn-primary flex-1" disabled={saving}>{saving ? 'Saving...' : customer ? 'Update' : 'Add Customer'}</button>}
         </div>
       </form>
     </Modal>

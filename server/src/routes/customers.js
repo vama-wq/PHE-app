@@ -3,8 +3,10 @@ const { getDB } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
 
 const restricted = [authenticate, authorize('admin', 'owner')];
+// Accounts can see the customers (owner, 14 Dec 2026: "lets accounts see customers as well"); adding and editing stay with admin / owner.
+const canView = [authenticate, authorize('admin', 'owner', 'accounts')];
 
-router.get('/', ...restricted, async (req, res) => {
+router.get('/', ...canView, async (req, res) => {
   const customers = await getDB().all('SELECT * FROM customers ORDER BY customer_code');
   res.json(customers);
 });
@@ -14,7 +16,7 @@ router.get('/codes', authenticate, async (req, res) => {
   res.json(codes);
 });
 
-router.get('/:id', ...restricted, async (req, res) => {
+router.get('/:id', ...canView, async (req, res) => {
   const c = await getDB().get('SELECT * FROM customers WHERE id = $1', [req.params.id]);
   if (!c) return res.status(404).json({ error: 'Customer not found' });
   res.json(c);
