@@ -41,6 +41,9 @@ export default function PurchaseOrderForm() {
   const [error, setError] = useState('');
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  // "All inventory" (owner, 14 Dec 2026: "if i want to add more inventory item ... only can add linked items"):
+  // any item can go on the PO; an item not linked to this supplier takes its last PO rate.
+  const [showAllInv, setShowAllInv] = useState(false);
   const [showNewSupplier, setShowNewSupplier] = useState(false);
   const [showNewItem, setShowNewItem] = useState(false);
   const [linkItem, setLinkItem] = useState(null); // freshly created item awaiting supplier link
@@ -182,7 +185,9 @@ export default function PurchaseOrderForm() {
   // Strict where the supplier has linked items; fall back to all inventory when
   // the supplier has none linked (so POs aren't blocked before links are set up).
   const usingFallback = !!supplierId && linkedItems.length === 0;
-  const pickerItems = supplierId ? (linkedItems.length ? linkedItems : invItems) : [];
+  const pickerAll = usingFallback || showAllInv;
+  const linkedIds = new Set(linkedItems.map(l => l.id));
+  const pickerItems = supplierId ? (pickerAll ? invItems.map(v => linkedIds.has(v.id) ? (linkedItems.find(l => l.id === v.id) || v) : v) : linkedItems) : [];
   const pq = pickerSearch.toLowerCase();
   const pickerFiltered = pickerItems.filter(i =>
     !pq || i.name.toLowerCase().includes(pq) || (i.item_code || '').toLowerCase().includes(pq)
@@ -192,9 +197,9 @@ export default function PurchaseOrderForm() {
     e.preventDefault();
     if (!supplierId) return setError('Please select a supplier');
     const validItems = items.filter(i => i.inventory_item_id);
-    if (validItems.length === 0) return setError('Add at least one item from the supplier’s linked list');
+    if (validItems.length === 0) return setError('Add at least one item (search the list above)');
     if (items.some(i => !i.inventory_item_id && (i.description || '').trim()))
-      return setError('Each item must be picked from the supplier’s list (use the dropdown).');
+      return setError('Each item must be picked from the list (use the dropdown).');
 
     if (shipToOn && (!shipTo.name.trim() || !shipTo.address.trim())) return setError('Ship To needs the company name and its address');
     for (const a of adjLines) {
@@ -265,7 +270,7 @@ export default function PurchaseOrderForm() {
                   <Plus size={14} /> New
                 </button>
               </div>
-              <p className="text-xs text-gray-400 mt-1">Only this supplier's linked items can be added below.</p>
+              <p className="text-xs text-gray-400 mt-1">This supplier's linked items are shown first — switch to “All inventory” in the list to add any other item.</p>
             </div>
             <div>
               <label className="label">IGST %</label>
@@ -352,14 +357,24 @@ export default function PurchaseOrderForm() {
                 style={{ maxHeight: '460px' }}
               >
                 <div className="p-2 border-b border-gray-100 sticky top-0 bg-white">
-                  <span className="text-xs text-gray-400 font-medium px-1">
-                    {pickerFiltered.length} {usingFallback ? 'item' : 'linked item'}{pickerFiltered.length !== 1 ? 's' : ''}{pickerSearch ? ' found' : ''}
-                    {usingFallback && <span className="text-amber-500"> · supplier has no linked items (showing all inventory)</span>}
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-gray-400 font-medium px-1">
+                      {pickerFiltered.length} {pickerAll ? 'item' : 'linked item'}{pickerFiltered.length !== 1 ? 's' : ''}{pickerSearch ? ' found' : ''}
+                      {usingFallback && <span className="text-amber-500"> · supplier has no linked items (showing all inventory)</span>}
+                    </span>
+                    {!usingFallback && (
+                      <span className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs flex-shrink-0">
+                        <button type="button" className={`px-2 py-1 ${!showAllInv ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+                          onMouseDown={e => { e.preventDefault(); setShowAllInv(false); }}>Linked items</button>
+                        <button type="button" className={`px-2 py-1 ${showAllInv ? 'bg-brand-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+                          onMouseDown={e => { e.preventDefault(); setShowAllInv(true); }}>All inventory</button>
+                      </span>
+                    )}
+                  </div>
                 </div>
                 {pickerFiltered.length === 0 ? (
                   <div className="px-3 py-5 text-sm text-gray-400 text-center">
-                    No {usingFallback ? 'inventory' : 'linked items'}{pickerSearch ? ' match your search' : ' available'}.
+                    No {pickerAll ? 'inventory' : 'linked items'}{pickerSearch ? ' match your search' : ' available'}.
                   </div>
                 ) : pickerFiltered.map(inv => {
                   const added = items.some(i => i.inventory_item_id === inv.id);
@@ -385,7 +400,9 @@ export default function PurchaseOrderForm() {
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-gray-400 mt-0.5">{inv.item_code} · {inv.unit} · Stock: {inv.current_stock}</div>
+                        <div className="text-xs text-gray-400 mt-0.5">{inv.item_code} · {inv.unit} · Stock: {inv.current_stock}
+                          {pickerAll && !usingFallback && !linkedIds.has(inv.id) && <span className="ml-1.5 text-amber-600">· not linked to this supplier (last PO rate)</span>}
+                        </div>
                       </div>
                       {inv.supplier_price != null && (
                         <div className="text-right flex-shrink-0">
