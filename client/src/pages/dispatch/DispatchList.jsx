@@ -22,6 +22,31 @@ function routeLabel(route, dispQty, fgQty) {
 // Who passed the card at Product QC and at Inventory QC, and what Inventory QC
 // changed (owner, 6 Oct 2026) — so dispatch sees the card was checked twice.
 // Cards approved before Inventory QC existed show neither line.
+// What accounts need for the invoice and the transport (owner, 14 Dec 2026: "add this
+// type of thing for accounts as well so its easy for them to make invoices and
+// transport calculations"): the QC report and the weight of the lot.
+function QcReportBox({ report, qty }) {
+  if (!report) return null;
+  const w = Number(report.product_weight);
+  const n = Number(qty) || 0;
+  const total = w > 0 && n > 0 ? Math.round(w * n * 100) / 100 : null;
+  return (
+    <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 text-sm space-y-1">
+      <div className="font-semibold text-blue-800 flex items-center gap-1.5">
+        QC Report
+        <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${
+          report.result === 'approved' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+        }`}>{report.result}</span>
+      </div>
+      {report.observations && <div className="text-gray-600"><span className="font-medium">Observations:</span> {report.observations}</div>}
+      {w > 0 && <div className="text-gray-600"><span className="font-medium">Weight of 1 heater:</span> {w} kg</div>}
+      {total != null && (
+        <div className="text-gray-800"><span className="font-medium">Total weight for transport:</span> {w} kg × {n} pcs = <span className="font-semibold">{total} kg</span> <span className="text-xs text-gray-500">(heaters only, packing extra)</span></div>
+      )}
+    </div>
+  );
+}
+
 function QcPassInfo({ jc, className = '' }) {
   if (!jc.product_qc_at && !jc.inventory_qc_at) return null;
   const n = Number(jc.inventory_qc_changes) || 0;
@@ -411,18 +436,7 @@ function ChecklistSummaryModal({ jc, onClose }) {
           )}
 
           {/* ── QC Report Info ── */}
-          {qcReport && (
-            <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 text-sm space-y-1">
-              <div className="font-semibold text-blue-800 flex items-center gap-1.5">
-                QC Report
-                <span className={`text-xs px-1.5 py-0.5 rounded-full font-medium ${
-                  qcReport.result === 'approved' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                }`}>{qcReport.result}</span>
-              </div>
-              {qcReport.observations && <div className="text-gray-600"><span className="font-medium">Observations:</span> {qcReport.observations}</div>}
-              {qcReport.product_weight && <div className="text-gray-600"><span className="font-medium">Product Weight:</span> {qcReport.product_weight} kg</div>}
-            </div>
-          )}
+          <QcReportBox report={qcReport} qty={jc.qc_dispatch_qty != null ? jc.qc_dispatch_qty : (jc.net_qty ?? jc.qty)} />
 
           {/* ── Stage Progress ── */}
           <div>
@@ -610,6 +624,8 @@ function DispatchDocModal({ jc, onClose, onSave }) {
     }).finally(() => setLoadingDocs(false));
   };
   useEffect(() => { loadDocs(); }, [jc.id]);
+  const [qcRep, setQcRep] = useState(null);
+  useEffect(() => { api.get(`/qc/${jc.id}/reports`).then(r => setQcRep((r.data || [])[0] || null)).catch(() => {}); }, [jc.id]);
 
   // Upload invoice
   const handleUploadInvoice = async () => {
@@ -700,7 +716,11 @@ function DispatchDocModal({ jc, onClose, onSave }) {
           <span className="text-blue-600 ml-2">({routeLabel(jc.qc_route, jc.qc_dispatch_qty, jc.qc_fg_qty)})</span>
         )}
         <QcPassInfo jc={jc} className="mt-1" />
+        <div className="text-xs text-gray-600 mt-1.5">
+          {[jc.customer_code && `Customer ${jc.customer_code}`, jc.order_code && `Order ${jc.order_code}`, (jc.product_name || jc.drawing_no) && `Item ${jc.product_name || jc.drawing_no}`].filter(Boolean).join(' · ')}
+        </div>
       </div>
+      <div className="mb-4"><QcReportBox report={qcRep} qty={dispQty} /></div>
 
       <div className="space-y-5">
         {/* ── Step 1: Invoice (mandatory, except repaired returns) ── */}

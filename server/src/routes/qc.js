@@ -228,7 +228,8 @@ router.get('/', authenticate, authorize('design', 'owner', 'admin'), async (req,
   res.json(cards);
 });
 
-router.get('/:id/reports', authenticate, authorize('design', 'owner', 'admin', 'production'), async (req, res) => {
+// Accounts read the QC report too: the weight of 1 heater for invoices and transport (owner, 14 Dec 2026).
+router.get('/:id/reports', authenticate, authorize('design', 'owner', 'admin', 'production', 'accounts'), async (req, res) => {
   const reports = await getDB().all(
     `SELECT qr.*, u.name as created_by_name
      FROM qc_reports qr
