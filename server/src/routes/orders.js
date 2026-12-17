@@ -217,15 +217,19 @@ router.get('/customer/:customerId/previous-items', authenticate, async (req, res
      ORDER BY o.created_at DESC, oi.id DESC`,
     [req.params.customerId]
   );
-  // Attach inventory selections so the form can pre-fill them too
-  for (const it of items) {
-    it.inventory_items = await db.all(
-      `SELECT ii.id, ii.item_code, ii.name, ii.name_gu, ii.unit, oii.qty, COALESCE(oii.rework_qty,0) AS rework_qty
+  // Attach inventory selections so the form can pre-fill them too — one query
+  // for all items (one per item took ~9 s for IO's 54 items).
+  const lines = items.length ? await db.all(
+    `SELECT oii.order_item_id, ii.id, ii.item_code, ii.name, ii.name_gu, ii.unit, oii.qty, COALESCE(oii.rework_qty,0) AS rework_qty
        FROM order_item_inventory oii JOIN inventory_items ii ON ii.id = oii.inventory_item_id
-       WHERE oii.order_item_id = $1`,
-      [it.id]
-    );
+      WHERE oii.order_item_id = ANY($1)`,
+    [items.map(it => it.id)]) : [];
+  const byItem = new Map();
+  for (const { order_item_id, ...l } of lines) {
+    if (!byItem.has(order_item_id)) byItem.set(order_item_id, []);
+    byItem.get(order_item_id).push(l);
   }
+  for (const it of items) it.inventory_items = byItem.get(it.id) || [];
   res.json(items);
 });
 

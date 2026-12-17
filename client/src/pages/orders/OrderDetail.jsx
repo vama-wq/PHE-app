@@ -1627,9 +1627,13 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
   // Load the customer's previous items (excluding this order) to reuse
   useEffect(() => {
     if (item?.id || !prevFor) { setPrevItems([]); return; }
+    // A late answer for a company no longer picked must not replace the list.
+    let live = true;
+    setPrevItems([]);
     api.get(`/orders/customer/${prevFor}/previous-items`)
-      .then(r => setPrevItems((r.data || []).filter(p => String(p.order_id) !== String(orderId))))
-      .catch(() => setPrevItems([]));
+      .then(r => { if (live) setPrevItems((r.data || []).filter(p => String(p.order_id) !== String(orderId))); })
+      .catch(() => { if (live) setPrevItems([]); });
+    return () => { live = false; };
   }, [prevFor, item, orderId]);
 
   const selectPrevItem = (e) => {

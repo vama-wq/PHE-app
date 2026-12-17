@@ -292,8 +292,13 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
   // Load the customer's previous items so they can be reused without re-entry
   useEffect(() => {
     if (item || !prevFor) { setPrevItems([]); return; }
+    // A late answer for a company no longer picked must not replace the list
+    // (IO's long list arrived after JSK's and wiped it — owner, 17 Dec 2026).
+    let live = true;
+    setPrevItems([]);
     api.get(`/orders/customer/${prevFor}/previous-items`)
-      .then(r => setPrevItems(r.data)).catch(() => setPrevItems([]));
+      .then(r => { if (live) setPrevItems(r.data); }).catch(() => { if (live) setPrevItems([]); });
+    return () => { live = false; };
   }, [prevFor, item]);
 
   const selectPrevItem = (e) => {
