@@ -430,7 +430,7 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
                     (left blank since it varies); plating and remark can be changed.
                     Choose "Start fresh" to enter a different item.
                     {/* Inventory lists are carried only within one group of order types (owner, 3 Oct 2026). */}
-                    {' '}{otherCo ? 'Its raw material is not copied — add the full inventory list for this order.' : reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
+                    {' '}{otherCo ? ((prevItems.find(p => String(p.id) === String(copyFromItemId))?.inventory_items?.length || 0) > 0 ? 'Its raw material list is copied too, re-sized to this quantity.' : 'It has no raw material list — design adds it.') : reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
                   </p>
                 )}
               </>
@@ -860,7 +860,7 @@ function NewOrderModal({ onClose, onSave, prefill = null }) {
                         <FittingsText value={item.fittings} className="col-span-4 text-sm" />
                         {item.copy_from_item_id && item.copy_src && (
                           <div className="col-span-4 text-xs text-brand-600">
-                            Reused from {item.copy_src.order_code} ({orderTypeLabel(item.copy_src.order_type)}). {item.copy_src.other_co ? 'Its raw material is not copied — add the full inventory list.' : reuseListNote(item.copy_src, form.order_type)}
+                            Reused from {item.copy_src.order_code} ({orderTypeLabel(item.copy_src.order_type)}). {item.copy_src.other_co ? (item.copy_src.has_list ? 'Its raw material list is copied too, re-sized to this quantity.' : 'It has no raw material list — design adds it.') : reuseListNote(item.copy_src, form.order_type)}
                           </div>
                         )}
                         {/* Image thumbnails preview */}

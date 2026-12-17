@@ -643,14 +643,19 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
     const target = await db.get('SELECT order_type FROM orders WHERE id=$1', [req.params.id]);
     const family = bomFamily(target?.order_type);
     // An Inventory Order may reuse another company's earlier item (owner, 17 Dec
-    // 2026: "choose a inventory order from a company previous order but i still
-    // need to add all the raw material") — its details come in, its list does not.
+    // 2026), and that item's own raw material list comes with it, re-sized
+    // ("actually copy the raw material as well") — the one exception to the
+    // same-group rule. With no list on it, the usual same-group search runs.
     const otherCo = target?.order_type === 'inventory_order' ? await db.get(
       `SELECT so.order_code, (SELECT customer_code FROM customers WHERE id = so.customer_id) AS customer_code
          FROM order_items si JOIN orders so ON so.id = si.order_id, orders o
         WHERE si.id = $1 AND o.id = $2 AND so.customer_id IS DISTINCT FROM o.customer_id`,
       [copy_from_item_id, req.params.id]) : null;
-    const listSrc = otherCo ? null : await reuseListSource(db, copy_from_item_id, family, itemId);
+    const pickedList = otherCo ? await db.get(
+      `SELECT oi.id, oi.quantity, o.order_code, o.order_type FROM order_items oi JOIN orders o ON o.id = oi.order_id
+        WHERE oi.id = $1 AND EXISTS (SELECT 1 FROM order_item_inventory x WHERE x.order_item_id = oi.id)`,
+      [copy_from_item_id]) : null;
+    const listSrc = pickedList || await reuseListSource(db, copy_from_item_id, family, itemId);
     const fromQty = Number(listSrc?.quantity) || 0;
     const toQty = Number(quantity) || 0;
     const srcInv = listSrc ? await db.all(
@@ -670,13 +675,14 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
     // the screen where a BOM is chosen and validated.
     const srcType = listSrc?.order_type || 'local_he';
     const from = listSrc ? `${listSrc.order_code} (${ORDER_TYPE_LABEL[srcType] || srcType})` : '';
-    const why = otherCo
-      ? `Reused from ${otherCo.customer_code || 'another company'}'s ${otherCo.order_code}. Its raw material is not copied — add the full inventory list.`
+    const fromCo = otherCo && pickedList ? `${otherCo.customer_code || 'another company'}'s ` : '';
+    const why = otherCo && srcInv.length === 0
+      ? `Reused from ${otherCo.customer_code || 'another company'}'s ${otherCo.order_code}, which has no inventory list — add its BOM.`
       : srcInv.length === 0
       ? `No earlier ${BOM_FAMILY_LABEL[family]} order with this drawing has an inventory list, so none was copied — add its BOM.`
       : scaleNotes.length
-        ? `Carried from a ${fromQty}-piece item on ${from} and re-sized to ${toQty}. These lines do not come to a whole number of pieces, so the original BOM is wrong: ${scaleNotes.join('; ')}`
-        : `Carried from a ${fromQty}-piece item on ${from} and re-sized to ${toQty}. Check the quantities and add anything missing.`;
+        ? `Carried from a ${fromQty}-piece item on ${fromCo}${from} and re-sized to ${toQty}. These lines do not come to a whole number of pieces, so the original BOM is wrong: ${scaleNotes.join('; ')}`
+        : `Carried from a ${fromQty}-piece item on ${fromCo}${from} and re-sized to ${toQty}. Check the quantities and add anything missing.`;
     await db.run(
       'UPDATE order_items SET copied_from_item_id=$1, bom_review=$2, bom_review_reason=$3 WHERE id=$4',
       [copy_from_item_id, 'needed', why, itemId]);

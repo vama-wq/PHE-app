@@ -1778,7 +1778,7 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
                     (left blank since it varies); plating and remark can be changed.
                     Choose "Start fresh" to enter a different item.
                     {/* Inventory lists are carried only within one group of order types (owner, 3 Oct 2026). */}
-                    {' '}{otherCo ? 'Its raw material is not copied — add the full inventory list for this order.' : reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
+                    {' '}{otherCo ? ((prevItems.find(p => String(p.id) === String(copyFromItemId))?.inventory_items?.length || 0) > 0 ? 'Its raw material list is copied too, re-sized to this quantity.' : 'It has no raw material list — design adds it.') : reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
                   </p>
                 )}
               </>
