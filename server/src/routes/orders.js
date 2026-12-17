@@ -638,7 +638,15 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
     // design adds it.
     const target = await db.get('SELECT order_type FROM orders WHERE id=$1', [req.params.id]);
     const family = bomFamily(target?.order_type);
-    const listSrc = await reuseListSource(db, copy_from_item_id, family, itemId);
+    // An Inventory Order may reuse another company's earlier item (owner, 17 Dec
+    // 2026: "choose a inventory order from a company previous order but i still
+    // need to add all the raw material") — its details come in, its list does not.
+    const otherCo = target?.order_type === 'inventory_order' ? await db.get(
+      `SELECT so.order_code, (SELECT customer_code FROM customers WHERE id = so.customer_id) AS customer_code
+         FROM order_items si JOIN orders so ON so.id = si.order_id, orders o
+        WHERE si.id = $1 AND o.id = $2 AND so.customer_id IS DISTINCT FROM o.customer_id`,
+      [copy_from_item_id, req.params.id]) : null;
+    const listSrc = otherCo ? null : await reuseListSource(db, copy_from_item_id, family, itemId);
     const fromQty = Number(listSrc?.quantity) || 0;
     const toQty = Number(quantity) || 0;
     const srcInv = listSrc ? await db.all(
@@ -658,7 +666,9 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
     // the screen where a BOM is chosen and validated.
     const srcType = listSrc?.order_type || 'local_he';
     const from = listSrc ? `${listSrc.order_code} (${ORDER_TYPE_LABEL[srcType] || srcType})` : '';
-    const why = srcInv.length === 0
+    const why = otherCo
+      ? `Reused from ${otherCo.customer_code || 'another company'}'s ${otherCo.order_code}. Its raw material is not copied — add the full inventory list.`
+      : srcInv.length === 0
       ? `No earlier ${BOM_FAMILY_LABEL[family]} order with this drawing has an inventory list, so none was copied — add its BOM.`
       : scaleNotes.length
         ? `Carried from a ${fromQty}-piece item on ${from} and re-sized to ${toQty}. These lines do not come to a whole number of pieces, so the original BOM is wrong: ${scaleNotes.join('; ')}`

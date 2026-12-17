@@ -270,6 +270,17 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
   // Older items hold free text ("Incoloy", "Copper"), which is not a selectable
   // option — those stay open so a proper tube can be picked.
   const [reuseTubeLocked, setReuseTubeLocked] = useState(false);
+  // Inventory Order: whose earlier items to reuse (owner, 17 Dec 2026: "choose a inventory
+  // order from a company previous order").
+  const [srcCompanyId, setSrcCompanyId] = useState(customerId || '');
+  const [companies, setCompanies] = useState([]);
+  useEffect(() => {
+    if (orderType !== 'inventory_order') return;
+    api.get('/customers').then(r => setCompanies(r.data || [])).catch(() => setCompanies([]));
+  }, [orderType]);
+  const prevFor = orderType === 'inventory_order' && srcCompanyId ? srcCompanyId : customerId;
+  const otherCo = orderType === 'inventory_order' && !!srcCompanyId && String(srcCompanyId) !== String(customerId);
+
   const imgRef = useRef();
   const set = k => e => setF(p => ({ ...p, [k]: e.target.value }));
 
@@ -280,10 +291,10 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
 
   // Load the customer's previous items so they can be reused without re-entry
   useEffect(() => {
-    if (item || !customerId) { setPrevItems([]); return; }
-    api.get(`/orders/customer/${customerId}/previous-items`)
+    if (item || !prevFor) { setPrevItems([]); return; }
+    api.get(`/orders/customer/${prevFor}/previous-items`)
       .then(r => setPrevItems(r.data)).catch(() => setPrevItems([]));
-  }, [customerId, item]);
+  }, [prevFor, item]);
 
   const selectPrevItem = (e) => {
     const id = e.target.value;
@@ -360,7 +371,7 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
     // item say what will happen to its list under the order type finally chosen.
     const src = prevItems.find(p => String(p.id) === String(copyFromItemId));
     const copy_src = !copyFromItemId ? null
-      : src ? { order_code: src.order_code, order_type: src.order_type, has_list: (src.inventory_items?.length || 0) > 0 }
+      : src ? { order_code: src.order_code, order_type: src.order_type, has_list: (src.inventory_items?.length || 0) > 0, other_co: otherCo }
       : (item?.copy_src || null);
     onSave({ ...f, fittings: askFittings ? normalizeFittings(f.fittings) : [], copy_from_item_id: copyFromItemId || null, copy_src }, images);
   };
@@ -372,13 +383,27 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
         {!item && (
           <div className="col-span-2 bg-brand-50 border border-brand-100 rounded-lg p-3">
             <label className="label flex items-center gap-1.5 mb-0">
-              <RotateCcw size={13} /> Reuse a previous item for this customer
+              <RotateCcw size={13} /> Reuse a previous item {orderType === 'inventory_order' ? 'from any company' : 'for this customer'}
               <span className="text-gray-400 font-normal">(optional)</span>
             </label>
+            {/* An Inventory Order can reuse any company's earlier item (owner, 17 Dec 2026):
+                its details come in; the raw material is added for this order. */}
+            {orderType === 'inventory_order' && (
+              <div className="mt-1.5 flex items-center gap-2">
+                <span className="text-xs text-gray-600 flex-shrink-0">Company</span>
+                <select className="input py-1 text-sm" value={srcCompanyId || ''} onChange={e => { setSrcCompanyId(e.target.value); setCopyFromItemId(null); }}>
+                  <option value={customerId || ''}>This order's customer</option>
+                  {companies.filter(c => String(c.id) !== String(customerId)).map(c => (
+                    <option key={c.id} value={c.id}>{c.customer_code} — {c.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {!customerId ? (
               <p className="text-xs text-gray-400 mt-1">Select a customer on the order first to see their past items.</p>
             ) : prevItems.length === 0 ? (
-              <p className="text-xs text-gray-400 mt-1">No previous items found for this customer.</p>
+              <p className="text-xs text-gray-400 mt-1">No previous items found for {orderType === 'inventory_order' && String(prevFor) !== String(customerId) ? 'this company' : 'this customer'}.</p>
             ) : (
               <>
                 <select className="input mt-1" value={copyFromItemId || ''} onChange={selectPrevItem}>
@@ -400,7 +425,7 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
                     (left blank since it varies); plating and remark can be changed.
                     Choose "Start fresh" to enter a different item.
                     {/* Inventory lists are carried only within one group of order types (owner, 3 Oct 2026). */}
-                    {' '}{reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
+                    {' '}{otherCo ? 'Its raw material is not copied — add the full inventory list for this order.' : reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
                   </p>
                 )}
               </>
@@ -830,7 +855,7 @@ function NewOrderModal({ onClose, onSave, prefill = null }) {
                         <FittingsText value={item.fittings} className="col-span-4 text-sm" />
                         {item.copy_from_item_id && item.copy_src && (
                           <div className="col-span-4 text-xs text-brand-600">
-                            Reused from {item.copy_src.order_code} ({orderTypeLabel(item.copy_src.order_type)}). {reuseListNote(item.copy_src, form.order_type)}
+                            Reused from {item.copy_src.order_code} ({orderTypeLabel(item.copy_src.order_type)}). {item.copy_src.other_co ? 'Its raw material is not copied — add the full inventory list.' : reuseListNote(item.copy_src, form.order_type)}
                           </div>
                         )}
                         {/* Image thumbnails preview */}

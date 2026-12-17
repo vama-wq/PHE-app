@@ -1607,6 +1607,17 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
   // would lock it instantly and a mis-pick could not be corrected. The server
   // applies the same test, so this only mirrors it.
   const [reuseTubeLocked, setReuseTubeLocked] = useState(false);
+  // Inventory Order: whose earlier items to reuse (owner, 17 Dec 2026: "choose a inventory
+  // order from a company previous order").
+  const [srcCompanyId, setSrcCompanyId] = useState(customerId || '');
+  const [companies, setCompanies] = useState([]);
+  useEffect(() => {
+    if (orderType !== 'inventory_order') return;
+    api.get('/customers').then(r => setCompanies(r.data || [])).catch(() => setCompanies([]));
+  }, [orderType]);
+  const prevFor = orderType === 'inventory_order' && srcCompanyId ? srcCompanyId : customerId;
+  const otherCo = orderType === 'inventory_order' && !!srcCompanyId && String(srcCompanyId) !== String(customerId);
+
 
   useEffect(() => {
     api.get('/products').then(r => setProducts(r.data)).catch(() => {});
@@ -1615,11 +1626,11 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
 
   // Load the customer's previous items (excluding this order) to reuse
   useEffect(() => {
-    if (item?.id || !customerId) { setPrevItems([]); return; }
-    api.get(`/orders/customer/${customerId}/previous-items`)
+    if (item?.id || !prevFor) { setPrevItems([]); return; }
+    api.get(`/orders/customer/${prevFor}/previous-items`)
       .then(r => setPrevItems((r.data || []).filter(p => String(p.order_id) !== String(orderId))))
       .catch(() => setPrevItems([]));
-  }, [customerId, item, orderId]);
+  }, [prevFor, item, orderId]);
 
   const selectPrevItem = (e) => {
     const pid = e.target.value;
@@ -1721,13 +1732,27 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
         {!item?.id && (
           <div className="col-span-2 bg-brand-50 border border-brand-100 rounded-lg p-3">
             <label className="label flex items-center gap-1.5 mb-0">
-              <RotateCcw size={13} /> Reuse a previous item for this customer
+              <RotateCcw size={13} /> Reuse a previous item {orderType === 'inventory_order' ? 'from any company' : 'for this customer'}
               <span className="text-gray-400 font-normal">(optional)</span>
             </label>
+            {/* An Inventory Order can reuse any company's earlier item (owner, 17 Dec 2026):
+                its details come in; the raw material is added for this order. */}
+            {orderType === 'inventory_order' && (
+              <div className="mt-1.5 flex items-center gap-2">
+                <span className="text-xs text-gray-600 flex-shrink-0">Company</span>
+                <select className="input py-1 text-sm" value={srcCompanyId || ''} onChange={e => { setSrcCompanyId(e.target.value); setCopyFromItemId(null); }}>
+                  <option value={customerId || ''}>This order's customer</option>
+                  {companies.filter(c => String(c.id) !== String(customerId)).map(c => (
+                    <option key={c.id} value={c.id}>{c.customer_code} — {c.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {!customerId ? (
               <p className="text-xs text-gray-400 mt-1">No customer on this order.</p>
             ) : prevItems.length === 0 ? (
-              <p className="text-xs text-gray-400 mt-1">No previous items found for this customer.</p>
+              <p className="text-xs text-gray-400 mt-1">No previous items found for {orderType === 'inventory_order' && String(prevFor) !== String(customerId) ? 'this company' : 'this customer'}.</p>
             ) : (
               <>
                 <select className="input mt-1" value={copyFromItemId || ''} onChange={selectPrevItem}>
@@ -1749,7 +1774,7 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
                     (left blank since it varies); plating and remark can be changed.
                     Choose "Start fresh" to enter a different item.
                     {/* Inventory lists are carried only within one group of order types (owner, 3 Oct 2026). */}
-                    {' '}{reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
+                    {' '}{otherCo ? 'Its raw material is not copied — add the full inventory list for this order.' : reuseListNote(prevItems.find(p => String(p.id) === String(copyFromItemId)), orderType)}
                   </p>
                 )}
               </>
