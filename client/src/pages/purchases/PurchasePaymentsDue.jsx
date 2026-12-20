@@ -134,6 +134,8 @@ export default function PurchasePaymentsDue() {
       // Spellings of one payee are one row (owner, 26 Nov 2026: "all anjani are same").
       let key = String(name || '—').trim().toUpperCase();
       if (/^ANA?JANI\b/.test(key)) key = 'ANJANI TRANSPORT';
+      // TABLEAU (Machinery entries) and TABLEAU MANUFACTURING CO (supplier) are one company (owner, 20 Dec 2026).
+      if (/^TABLEAU\b/.test(key)) key = 'TABLEAU MANUFACTURING CO';
       if (!bySupplier.has(key)) bySupplier.set(key, []);
       bySupplier.get(key).push({ date, amount });
     };
