@@ -61,7 +61,32 @@ const pinNote = (c, also) => [c.pinType ? `${c.pinType.gu} · ${c.pinType.hi}` :
 // (13 and 14 were the bending rollers, now read off the drawing). Carrying
 // that over only made the sheet look like it had rows torn out of it.
 function specRows(c, head) {
-  const wire = c.wire || {};
+  // Elements of different lengths in one heater (owner, 22 Dec 2026): every
+  // row that follows from the length prints one line per length, led by its
+  // letter and how many of it are in the heater — and one line, as on any
+  // card, where every length comes out the same. The Actual column gets a pen
+  // line per length on those rows.
+  const G = Array.isArray(c.lengthGroups) && c.lengthGroups.length > 1 ? c.lengthGroups : null;
+  const per = (fn, noteFn) => {
+    const note = (x) => (noteFn ? noteFn(x) : '');
+    if (!G) return { val: fn(c), note: note(c), tags: null };
+    const vals = G.map(g => fn({ ...c, ...g }));
+    const notes = G.map(g => note({ ...c, ...g }));
+    const sameNote = notes.every(x => x === notes[0]);
+    if (vals.every(v => v === vals[0])) return { val: vals[0], note: sameNote ? notes[0] : G.map((g, i) => notes[i] && `${g.label} ${notes[i]}`).filter(Boolean).join(' · '), tags: null };
+    return {
+      val: G.map((g, i) => `<span class="len"><span class="tag">${esc(g.label)}<small>×${g.count}</small></span>${vals[i]}</span>`).join(''),
+      note: sameNote ? notes[0] : G.map((g, i) => notes[i] && `${g.label} ${notes[i]}`).filter(Boolean).join(' · '),
+      tags: G.map(g => g.label),
+    };
+  };
+  const row = (labels, r) => [labels, r.val, r.note, false, r.tags];
+
+  const wireOf = (x) => x.gauge == null ? '<span class="blank">to be chosen by hand</span>'
+    : `${box(x.gauge, 'key')} SWG &nbsp; ${box(`${n((x.wire || {}).ohms_per_m, 3)} Ω/mtr &nbsp; ${(x.wire || {}).mandrel_mm} Mandrel`, 'key')}`
+      + (x.doubleCoil ? ` &nbsp; ${box('DOUBLE COIL', 'key')}` : '');
+  const wireNote = (x) => (x.spoolOptions || []).length > 1 ? `${x.spoolOptions.length} spools of this gauge fit` : '';
+
   return [
     [['વિજળીનો ભાર / વોલ્ટેજ', 'Wattage / Voltage', 'वाट क्षमता / वोल्टेज'],
       `${box(n(c.wattage, 0), 'key')} W &nbsp; ${box(n(c.voltage, 0), 'key')} V`,
@@ -69,39 +94,46 @@ function specRows(c, head) {
     [['ટ્યુબ સામગ્રી', 'Tube Material', 'ट्यूब सामग्री'],
       `${box(esc(c.tubeMaterialLabel), 'key')} &nbsp; ${box(c.tubeDiameterMm, 'dia')} mm`,
       c.tubeMaterialLabelGu],
+    // Which lengths, and how many of each, go into one heater — the key to
+    // the A / B lines below. Nothing is measured against it.
+    ...(G ? [[['એલિમેન્ટની લંબાઈ × સંખ્યા', 'Element Lengths × Qty', 'एलिमेंट की लंबाई × संख्या'],
+      G.map(g => `<span class="tag">${esc(g.label)}</span> ${box(`${n(g.drawingTotalLengthIn)}"`, 'key')} × ${box(g.count, 'key')}`).join(' &nbsp;&nbsp; '),
+      `on the drawing · ${c.elements} elements in one heater`, false, null, true]] : []),
     // Four cells, in the card's own order and with no units printed — exactly
     // as C19 / E19 / F19 / G19 sit on the sheet the floor already reads. The
     // third figure is the total in INCHES sitting between two millimetre
     // lengths; it looks odd written out, but moving or labelling it is what
     // would actually confuse someone who reads this row by position.
-    [['ડ્રોઇંગ પછી ટ્યુબની લંબાઈ', 'Tube Length After Draw', 'मोड़ने की लंबाई'],
-      `<span class="cells"><span>${n(c.row19LengthsMm[2])}</span>${box(n(c.row19LengthsMm[1]), 'mid')}${box(n(c.totalLengthIn), 'key')}<span>${n(c.row19LengthsMm[0])}</span></span>`, ''],
-    [['ટ્યુબ કાપવાની લંબાઈ', 'Tube Cutting Length', 'ट्यूब काटने की लंबाई'],
-      `${n(c.cuttingLengthIn, 3)}" &nbsp;–&nbsp; ${n(c.cuttingLengthMm)} mm`,
-      `${(c.tubeDrawPct * 100).toFixed(1)}% draw`],
-    [['વાયર ગેજ Ω/મીટર', 'Wire Gauge Ω/mtr', 'तार गेज Ω/मीटर'],
-      c.gauge == null ? '<span class="blank">to be chosen by hand</span>'
-        : `${box(c.gauge, 'key')} SWG &nbsp; ${box(`${n(wire.ohms_per_m, 3)} Ω/mtr &nbsp; ${wire.mandrel_mm} Mandrel`, 'key')}`
-          + (c.doubleCoil ? ` &nbsp; ${box('DOUBLE COIL', 'key')}` : ''),
-      c.spoolOptions.length > 1 ? `${c.spoolOptions.length} spools of this gauge fit` : ''],
-    [['સ્પ્રિંગની સીમા', 'Wire Length', 'स्प्रिंग की सीमा'],
-      `${n(c.springWindowLowIn, 3)}" &nbsp;<span class="to">TO</span>&nbsp; ${n(c.springWindowHighIn, 3)}"`,
-      // A double coil's per-wire length is background working, not the element's.
-      c.springLengthIn && !c.doubleCoil ? `wound ${n(c.springLengthIn, 3)}"` : ''],
-    [['ઓહ્મ પ્રતિકાર', 'Ohms Range', 'ओम प्रतिरोध'],
-      c.ohmsRangeMid == null ? '<span class="blank">—</span>'
-        : `${n(c.ohmsRangeMin, 3)} &nbsp;–&nbsp; <b>${n(c.ohmsRangeMid, 3)}</b> &nbsp;–&nbsp; ${n(c.ohmsRangeMax, 3)} &nbsp; ${box(`${(c.wireDrawPct * 100).toFixed(1).replace(/\.0$/, '')}%`, 'key')}`,
-      'the boxed figure is the wire draw'],
+    row(['ડ્રોઇંગ પછી ટ્યુબની લંબાઈ', 'Tube Length After Draw', 'मोड़ने की लंबाई'],
+      per(x => `<span class="cells"><span>${n(x.row19LengthsMm[2])}</span>${box(n(x.row19LengthsMm[1]), 'mid')}${box(n(x.totalLengthIn), 'key')}<span>${n(x.row19LengthsMm[0])}</span></span>`)),
+    row(['ટ્યુબ કાપવાની લંબાઈ', 'Tube Cutting Length', 'ट्यूब काटने की लंबाई'],
+      per(x => `${n(x.cuttingLengthIn, 3)}" &nbsp;–&nbsp; ${n(x.cuttingLengthMm)} mm`, x => `${(x.tubeDrawPct * 100).toFixed(1)}% draw`)),
+    (() => {
+      const r = per(wireOf, wireNote);
+      // One wire for every length says so: the coil is not re-threaded.
+      if (G && !r.tags && c.commonWire === 'spool') r.note = [r.note, 'same wire for every length'].filter(Boolean).join(' · ');
+      return row(['વાયર ગેજ Ω/મીટર', 'Wire Gauge Ω/mtr', 'तार गेज Ω/मीटर'], r);
+    })(),
+    row(['સ્પ્રિંગની સીમા', 'Wire Length', 'स्प्रिंग की सीमा'],
+      per(x => `${n(x.springWindowLowIn, 3)}" &nbsp;<span class="to">TO</span>&nbsp; ${n(x.springWindowHighIn, 3)}"`,
+        // A double coil's per-wire length is background working, not the element's.
+        x => x.springLengthIn && !x.doubleCoil ? `wound ${n(x.springLengthIn, 3)}"` : '')),
+    (() => {
+      const r = per(x => x.ohmsRangeMid == null ? '<span class="blank">—</span>'
+        : `${n(x.ohmsRangeMin, 3)} &nbsp;–&nbsp; <b>${n(x.ohmsRangeMid, 3)}</b> &nbsp;–&nbsp; ${n(x.ohmsRangeMax, 3)} &nbsp; ${box(`${(x.wireDrawPct * 100).toFixed(1).replace(/\.0$/, '')}%`, 'key')}`);
+      r.note = 'the boxed figure is the wire draw';
+      return row(['ઓહ્મ પ્રતિકાર', 'Ohms Range', 'ओम प्रतिरोध'], r);
+    })(),
     // The highlight sits on the STUD LENGTH, not the cold zone: the stud is
     // what the floor picks off the rack, and it is the figure they look for.
-    [['ઠંડા ઝોનની મોટી લંબાઈ', 'Cold Zone Big', 'बड़ा कोल्ड ज़ोन'], `${n(c.coldZoneBigIn, 0)}"`, ''],
-    [['ઠંડા ઝોનની નાની લંબાઈ', 'Cold Zone Small', 'छोटा कोल्ड ज़ोन'], `${n(c.coldZoneSmallIn, 0)}"`, ''],
-    [['ટર્મિનલ પિન મોટો સ્ટડ', 'Terminal Pin — Big Stud', 'टर्मिनल पिन बड़ा स्टड'],
-      pinValue(c, c.terminalPinBig.studs),
-      pinNote(c, c.terminalPinBig.overridden ? `set by hand — a ${n(c.coldZoneBigIn, 0)}" cold zone gives ${c.terminalPinBig.derivedStuds}"` : '')],
-    [['ટર્મિનલ પિન નાનો સ્ટડ', 'Terminal Pin — Small Stud', 'टर्मिनल पिन छोटा स्टड'],
-      pinValue(c, c.terminalPinSmall.studs),
-      pinNote(c, c.terminalPinSmall.overridden ? `set by hand — a ${n(c.coldZoneSmallIn, 0)}" cold zone gives ${c.terminalPinSmall.derivedStuds}"` : '')],
+    row(['ઠંડા ઝોનની મોટી લંબાઈ', 'Cold Zone Big', 'बड़ा कोल्ड ज़ोन'], per(x => `${n(x.coldZoneBigIn, 0)}"`)),
+    row(['ઠંડા ઝોનની નાની લંબાઈ', 'Cold Zone Small', 'छोटा कोल्ड ज़ोन'], per(x => `${n(x.coldZoneSmallIn, 0)}"`)),
+    row(['ટર્મિનલ પિન મોટો સ્ટડ', 'Terminal Pin — Big Stud', 'टर्मिनल पिन बड़ा स्टड'],
+      per(x => pinValue(c, x.terminalPinBig.studs),
+        x => pinNote(c, x.terminalPinBig.overridden ? `set by hand — a ${n(x.coldZoneBigIn, 0)}" cold zone gives ${x.terminalPinBig.derivedStuds}"` : ''))),
+    row(['ટર્મિનલ પિન નાનો સ્ટડ', 'Terminal Pin — Small Stud', 'टर्मिनल पिन छोटा स्टड'],
+      per(x => pinValue(c, x.terminalPinSmall.studs),
+        x => pinNote(c, x.terminalPinSmall.overridden ? `set by hand — a ${n(x.coldZoneSmallIn, 0)}" cold zone gives ${x.terminalPinSmall.derivedStuds}"` : ''))),
     [['ડ્રોઇંગ પછી પ્રતિકાર', 'Ω Ohms After Draw', 'ड्रॉ के बाद प्रतिरोध'],
       `${n(c.ohmsAfterDrawMin, 3)} &nbsp;–&nbsp; <b>${n(c.ohmsAfterDraw, 3)}</b> &nbsp;–&nbsp; ${n(c.ohmsAfterDrawMax, 3)}`,
       '±5%'],
@@ -131,12 +163,14 @@ function renderParts(card, heads, provenance) {
     tubeMaterialLabel: card.tubeMaterialLabel || head?.tubeMaterialLabel || card.tubeMaterial || '',
     tubeMaterialLabelGu: card.tubeMaterialLabelGu || head?.tubeMaterialLabelGu || '',
   };
-  const rows = specRows(c, head).map(([[gu, en, hi], val, note, wide], i) => `
+  // [labels, value, note, wide, tags, keyRow]: `tags` gives the Actual column a
+  // pen line per element length; `keyRow` spans it in the value's own type.
+  const rows = specRows(c, head).map(([[gu, en, hi], val, note, wide, tags, keyRow], i) => `
       <tr>
         <td class="num">${i + 1}</td>
         <td class="label"><span class="gu">${esc(gu)}</span><span class="en">${esc(en)}</span><span class="hi">${esc(hi)}</span></td>
-        <td class="value${wide ? ' value--wide' : ''}"${wide ? ' colspan="2"' : ''}>${val}${note ? `<span class="note">${esc(note)}</span>` : ''}</td>
-        ${wide ? '' : '<td class="actual"><span class="rule"></span></td>'}
+        <td class="value${wide ? ' value--wide' : ''}"${wide || keyRow ? ' colspan="2"' : ''}>${val}${note ? `<span class="note">${esc(note)}</span>` : ''}</td>
+        ${wide || keyRow ? '' : `<td class="actual">${tags ? tags.map(t => `<span class="rule rule--len"><i>${esc(t)}</i></span>`).join('') : '<span class="rule"></span>'}</td>`}
       </tr>`).join('');
 
   const metaFor = (head) => [
@@ -295,6 +329,17 @@ function renderParts(card, heads, provenance) {
      enough to write in without crowding the line above, and a rule to write on. */
   .sheet td.actual { width: 124px; border-left: 1px solid var(--rule-hard); padding: 4px 9px 3px; }
   .sheet td.actual .rule { display: block; min-height: 20px; border-bottom: 1px solid var(--rule); }
+  /* Elements of different lengths in one heater: one line per length, led by
+     its letter and count, and a pen line per length under Actual. */
+  .sheet td.value .len { display: flex; align-items: center; gap: 6px; min-height: 20px; }
+  .sheet td.value .len + .len { margin-top: 2px; }
+  .sheet td.value .tag { display: inline-flex; align-items: baseline; gap: 1px; min-width: 30px;
+    font-family: var(--sans); font-weight: 700; font-size: 12px; color: var(--ink); }
+  .sheet td.value .tag small { font-weight: 500; font-size: 10px; color: var(--ink-2); }
+  .sheet td.actual .rule--len { position: relative; min-height: 20px; }
+  .sheet td.actual .rule--len + .rule--len { margin-top: 2px; }
+  .sheet td.actual .rule--len i { position: absolute; left: 0; bottom: 2px; font-style: normal;
+    font-family: var(--sans); font-size: 9px; font-weight: 700; color: var(--ink-3); }
 
   /* Remark and plating run across the Actual column — nothing is measured
      against an instruction, and the workbook merges those cells too. */

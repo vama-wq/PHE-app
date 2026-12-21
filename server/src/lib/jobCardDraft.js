@@ -102,6 +102,22 @@ async function buildDraft(db, orderItemId, answers = {}) {
     return { ok: false, error: `This item is already covered by ${cov.n} job card${cov.n > 1 ? 's' : ''} totalling ${cov.covered} of ${itemQty} pcs.` };
   }
 
+  // Elements of different lengths in one heater (owner, 22 Dec 2026): the
+  // drawing gives each length and how many of it; the first stands in for the
+  // one total length the form otherwise asks for.
+  let lengths = null;
+  if (answers.element_lengths != null && String(answers.element_lengths).trim() !== '' && String(answers.element_lengths) !== '[]') {
+    try { lengths = E.normaliseElementLengths(answers.element_lengths); } catch (e) { return { ok: false, error: e.message }; }
+    if (lengths.length) answers = { ...answers, drawing_total_length_in: lengths[0].lengthIn };
+    // One length after all is an ordinary card, its overrides taken from the row.
+    if (lengths.length === 1) {
+      const g = lengths[0];
+      answers = { ...answers, cold_zone_big_in: g.coldZoneBigIn, cold_zone_small_in: g.coldZoneSmallIn,
+        terminal_pin_big_in: g.terminalPinBigIn, terminal_pin_small_in: g.terminalPinSmallIn };
+    }
+    if (lengths.length < 2) lengths = null;
+  }
+
   const missing = missingAnswers(answers);
   if (missing.length) return { ok: false, error: `Still needed: ${missing.join(', ')}.`, questions: QUESTIONS };
 
@@ -140,7 +156,8 @@ async function buildDraft(db, orderItemId, answers = {}) {
   // order not in the engine's per-order list, so they keep the policy band.
   const tubeDrawOverride = E.tubeDrawOverrideForOrder(order.order_code);
 
-  const card = E.buildJobCard({
+  const card = (lengths ? E.buildMultiLengthCard : E.buildJobCard)({
+    ...(lengths ? { elementLengths: lengths } : {}),
     tubeMaterial: item.tube_material,
     tubeDiameterMm: item.tube_diameter,
     wattage: item.wattage,
@@ -167,6 +184,11 @@ async function buildDraft(db, orderItemId, answers = {}) {
     const picked = card.spoolOptions.find(s => String(s.row) === String(answers.spool_row));
     if (picked) chosenSpool = picked;
   }
+  // Each length of a mixed-length heater takes the picked spool where it fits.
+  const lengthGroups = card.lengthGroups ? card.lengthGroups.map(g => {
+    const picked = answers.spool_row != null ? (g.spoolOptions || []).find(s => String(s.row) === String(answers.spool_row)) : null;
+    return picked ? { ...g, wire: picked } : g;
+  }) : null;
 
   // Head-level overrides are noted the same way the engine notes its own, so
   // the review screen shows everything a person changed in one list.
@@ -184,6 +206,17 @@ async function buildDraft(db, orderItemId, answers = {}) {
     small: pinPick?.found.find(f => f.end === 'small')?.item.item_code || null,
     missing: pinPick?.missing || [],
   };
+  // A mixed-length heater: each length's pins, as its card will take them.
+  if (stud && lengthGroups) {
+    pins.perLength = [];
+    for (const g of lengthGroups) {
+      const p = await TG.groupPins(db, { stud, big: g.terminalPinBig?.studs, small: g.terminalPinSmall?.studs, group: terminalGroup });
+      pins.perLength.push({ label: g.label, count: g.count,
+        big: p.found.find(f => f.end === 'big')?.item.item_code || null,
+        small: p.found.find(f => f.end === 'small')?.item.item_code || null });
+      for (const m of p.missing) if (!pins.missing.includes(m)) pins.missing.push(m);
+    }
+  }
   if (pins.missing.length) {
     notes.push(`No terminal pin in inventory for ${pins.missing.join(' and ')} — the card's slip will be held until design chooses the pin in Change pins.`);
   }
@@ -224,26 +257,39 @@ async function buildDraft(db, orderItemId, answers = {}) {
   // engine actually did on THIS card.
   const pct = (v) => `${(v * 100).toFixed(1)}%`;
   const dia = card.tubeDiameterMm;
-  const std = E.standardColdZone(card.totalLengthIn, dia);
   const pinDiv = (E.PIN_DIVISOR[dia] || E.PIN_DIVISOR[8])[card.material] || 1.215;
+  // The length-driven lines, for one element length. A mixed-length heater
+  // (owner, 22 Dec 2026) prints one per length, each led by its letter.
+  const G = lengthGroups || [{ ...card, drawingTotalLengthIn: Number(answers.drawing_total_length_in) }];
+  const perLength = (fn) => G.map(g => (lengthGroups ? `${g.label} (${g.drawingTotalLengthIn}" × ${g.count}): ` : '') + fn(g)).join(' · ');
+  const tubeName = ({ copper: 'copper', ss304: 'SS304', ss316: 'SS316', ss316_sml: 'SS316 seamless', ss310: 'SS310', incoloy: 'Incoloy', incoloy_t06: 'Incoloy 0.6 mm' })[card.tubeGrade] || (card.material === 'copper' ? 'copper' : 'SS / Incoloy');
+  const wireLine = (c) => c.gauge == null
+    ? 'no wire on the sheet reaches the required coil length — choose by hand'
+    : c.doubleCoil
+      ? `${c.gauge} SWG at ${pct(c.wireDrawPct)} wire draw, DOUBLE COIL — no single wire reaches the wire length, so the ohms after draw were doubled to ${c.doubleCoil.ohmsAfterDraw} Ω (${c.doubleCoil.ohmsPerWire} Ω wound) and checked against ${c.doubleCoil.widened ? `half the wire length widened to /2 (only ${c.doubleCoil.beforeWidening.spools} spool(s) of ${c.doubleCoil.beforeWidening.gauge} SWG fitted at /2.2)` : 'half the wire length'}, ${round(c.doubleCoil.windowLowIn, 3)}" to ${round(c.doubleCoil.windowHighIn, 3)}"; ${c.spoolOptions.length} spool(s) of it fit. The card prints the element's own ohms range and its normal wire length`
+      : `${c.gauge} SWG at ${pct(c.wireDrawPct)} wire draw, ${c.gaugeResolution === 'unique' ? 'the only gauge that fits' : c.gaugeResolution === 'common' ? 'one wire for every length' : 'the best stocked of several'}; ${c.spoolOptions.length} spool(s) of it fit the spring window`;
   const provenance = [
     ['From the order', 'Order no, client code, order date, product code, drawing no, punching, quantity, tube material, plating, remark'],
-    ['Asked when making the card', 'ASMBLY, fixture type, dispatch date, total length off the drawing'],
-    ['Total length', `${answers.drawing_total_length_in}" on the drawing + ${E.TOTAL_LENGTH_ALLOWANCE_IN}" allowance = ${card.totalLengthIn}"`],
-    ['Tube draw', `${pct(card.tubeDrawPct)} — ${dia} mm ${({ copper: 'copper', ss304: 'SS304', ss316: 'SS316', ss316_sml: 'SS316 seamless', ss310: 'SS310', incoloy: 'Incoloy', incoloy_t06: 'Incoloy 0.6 mm' })[card.tubeGrade] || (card.material === 'copper' ? 'copper' : 'SS / Incoloy')} at `
+    ['Asked when making the card', lengthGroups
+      ? 'ASMBLY, fixture type, dispatch date, each element length off the drawing and how many of it'
+      : 'ASMBLY, fixture type, dispatch date, total length off the drawing'],
+    ...(lengthGroups ? [['Element lengths', `${lengthGroups.map(g => `${g.label} ${g.drawingTotalLengthIn}" × ${g.count}`).join(', ')} — ${card.elements} elements, ${round(card.wattage, 2)} W each`]] : []),
+    ['Total length', perLength(g => `${g.drawingTotalLengthIn}" on the drawing + ${E.TOTAL_LENGTH_ALLOWANCE_IN}" allowance = ${g.totalLengthIn}"`)],
+    ['Tube draw', perLength(g => `${pct(g.tubeDrawPct)} — ${dia} mm ${tubeName} at `
       // 8 mm Incoloy goes by the drawing length (owner, 26 Oct 2026), so say that one.
-      + (E.tubeDrawByDrawing(card.material, dia, card.tubeGrade) ? `${answers.drawing_total_length_in}" on the drawing` : `${card.totalLengthIn}"`)],
-    ['Wire gauge', card.gauge == null
-      ? 'no wire on the sheet reaches the required coil length — choose by hand'
-      : card.doubleCoil
-        ? `${card.gauge} SWG at ${pct(card.wireDrawPct)} wire draw, DOUBLE COIL — no single wire reaches the wire length, so the ohms after draw were doubled to ${card.doubleCoil.ohmsAfterDraw} Ω (${card.doubleCoil.ohmsPerWire} Ω wound) and checked against ${card.doubleCoil.widened ? `half the wire length widened to /2 (only ${card.doubleCoil.beforeWidening.spools} spool(s) of ${card.doubleCoil.beforeWidening.gauge} SWG fitted at /2.2)` : 'half the wire length'}, ${round(card.doubleCoil.windowLowIn, 3)}" to ${round(card.doubleCoil.windowHighIn, 3)}"; ${card.spoolOptions.length} spool(s) of it fit. The card prints the element's own ohms range and its normal wire length`
-        : `${card.gauge} SWG at ${pct(card.wireDrawPct)} wire draw, ${card.gaugeResolution === 'unique' ? 'the only gauge that fits' : 'the best stocked of several'}; ${card.spoolOptions.length} spool(s) of it fit the spring window`],
-    ['Cold zone', card.coldZoneBigIn === std.coldZoneIn
-      ? `${card.coldZoneBigIn}" — the ${dia} mm standard for a ${card.totalLengthIn}" element`
-      : `${card.coldZoneBigIn}" set by hand; the ${dia} mm standard here is ${std.coldZoneIn}"`],
-    ['Terminal pin', card.terminalPinBig.overridden
-      ? `${card.terminalPinBig.studs}" set by hand — a ${card.coldZoneBigIn}" cold zone gives ${card.terminalPinBig.derivedStuds}"`
-      : `ceil(${card.coldZoneBigIn} ÷ ${pinDiv} + 1) = ${card.terminalPinBig.studs}" on a ${card.studLabel} stud`],
+      + (E.tubeDrawByDrawing(card.material, dia, card.tubeGrade) ? `${g.drawingTotalLengthIn}" on the drawing` : `${g.totalLengthIn}"`))],
+    ['Wire gauge', lengthGroups && card.commonWire !== 'separate'
+      ? wireLine(lengthGroups[0]) + (card.commonWire === 'spool' ? ' — the same spool fits every length' : ' — the same gauge, a spool of it per length')
+      : perLength(wireLine)],
+    ['Cold zone', perLength(g => {
+      const std = E.standardColdZone(g.totalLengthIn, dia);
+      return g.coldZoneBigIn === std.coldZoneIn
+        ? `${g.coldZoneBigIn}" — the ${dia} mm standard for a ${g.totalLengthIn}" element`
+        : `${g.coldZoneBigIn}" set by hand; the ${dia} mm standard here is ${std.coldZoneIn}"`;
+    })],
+    ['Terminal pin', perLength(g => g.terminalPinBig.overridden
+      ? `${g.terminalPinBig.studs}" set by hand — a ${g.coldZoneBigIn}" cold zone gives ${g.terminalPinBig.derivedStuds}"`
+      : `ceil(${g.coldZoneBigIn} ÷ ${pinDiv} + 1) = ${g.terminalPinBig.studs}" on a ${card.studLabel} stud`)],
     ['Ohms after draw', `${card.voltage}² ÷ ${round(card.wattage, 2)} = ${card.ohmsAfterDraw} Ω, ±5%`],
     ['Quantity', (topUp ? `Top-up: item ${item.quantity} pcs, ${cov.covered} already on ${cov.n} card${cov.n > 1 ? 's' : ''} — ` : '')
       + (parts.length > 1
@@ -259,7 +305,12 @@ async function buildDraft(db, orderItemId, answers = {}) {
     pins,
     notes,
     provenance,
-    card: { ...card, wire: chosenSpool },
+    card: { ...card, wire: chosenSpool, ...(lengthGroups ? { lengthGroups } : {}) },
+    // The lengths as given, frozen with the card (null on a one-length card).
+    elementLengths: lengthGroups ? lengths.map(g => ({ length_in: g.lengthIn, count: g.count,
+      cold_zone_big_in: g.coldZoneBigIn, cold_zone_small_in: g.coldZoneSmallIn,
+      terminal_pin_big_in: g.terminalPinBigIn, terminal_pin_small_in: g.terminalPinSmallIn })) : null,
+    drawingTotalLengthIn: answers.drawing_total_length_in,
     split: {
       cards: parts.length,
       quantities: parts,

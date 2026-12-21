@@ -2112,11 +2112,26 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
   const [preview, setPreview] = useState(null);
   const [previewing, setPreviewing] = useState(false);
 
+  // Elements of different lengths in one heater (owner, 22 Dec 2026): a 3in1
+  // QU flange heater is two elements at one length and one at another. Each
+  // length off the drawing and how many of it; the counts add up to the in-1.
+  const [mixed, setMixed] = useState(false);
+  const blankLen = () => ({ length_in: '', count: '', cold_zone_big_in: '', cold_zone_small_in: '', terminal_pin_big_in: '', terminal_pin_small_in: '' });
+  const [lens, setLens] = useState([blankLen(), blankLen()]);
+  const setLen = (i, k) => e => { const v = e.target.value; setLens(ls => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l))); setPreview(null); };
+  const LEN_LABELS = 'ABCDEFGH';
+
+  // The body the draft and the card are made from — the same for both.
+  const genBody = () => (isMixed
+    ? { ...gen, cold_zone_big_in: '', cold_zone_small_in: '', terminal_pin_big_in: '', terminal_pin_small_in: '',
+        drawing_total_length_in: lens[0]?.length_in || '', element_lengths: JSON.stringify(lens) }
+    : { ...gen, element_lengths: '' });
+
   const runPreview = async () => {
     setError(''); setPreviewing(true);
     try {
       const r = await api.post('/job-cards/draft', {
-        order_item_id: selectedItemId, ...gen,
+        order_item_id: selectedItemId, ...genBody(),
         dispatch_date: form.dispatch_date, punching: form.punching,
       });
       setPreview(r.data);
@@ -2148,6 +2163,13 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
 
   // The selected item object
   const selectedItem = items.find(i => String(i.id) === String(selectedItemId)) || null;
+  // How many elements the item's name says are in one heater ("3in1" → 3).
+  const inN = (() => {
+    const m = `${selectedItem?.drawing_number || ''} ${selectedItem?.product_code || ''}`
+      .match(/(?:^|[^0-9a-z])(\d{1,2})\s*[-_ ]?\s*in\s*[-_ ]?\s*1(?![0-9])/i);
+    return m ? parseInt(m[1], 10) : 1;
+  })();
+  const isMixed = mixed && inN > 1;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -2156,12 +2178,16 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
 
     if (mode === 'generate') {
       if (!gen.fixture.trim()) return setError('Fixture type is required');
-      if (!(parseFloat(gen.drawing_total_length_in) > 0)) return setError('Total length on the drawing is required');
+      if (isMixed) {
+        if (lens.some(l => !(parseFloat(l.length_in) > 0) || !(parseInt(l.count, 10) >= 1))) return setError('Give every length and how many elements are that length');
+        const sum = lens.reduce((a, l) => a + (parseInt(l.count, 10) || 0), 0);
+        if (sum !== inN) return setError(`The counts add up to ${sum} — this heater is a ${inN}in1, so they must add up to ${inN}`);
+      } else if (!(parseFloat(gen.drawing_total_length_in) > 0)) return setError('Total length on the drawing is required');
       if (!preview?.ok) return setError('Check the card first — press Work it out.');
       setSaving(true);
       try {
         await api.post('/job-cards/generate', {
-          order_item_id: selectedItemId, ...gen,
+          order_item_id: selectedItemId, ...genBody(),
           dispatch_date: form.dispatch_date, punching: form.punching, notes: form.notes,
         });
         onSave();
@@ -2170,7 +2196,7 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
             && window.confirm(err.response.data.error + '\n\nGenerate the job card anyway WITHOUT any inventory deduction? (Owner override)')) {
           try {
             await api.post('/job-cards/generate', {
-              order_item_id: selectedItemId, ...gen, dispatch_date: form.dispatch_date,
+              order_item_id: selectedItemId, ...genBody(), dispatch_date: form.dispatch_date,
               punching: form.punching, notes: form.notes, confirm_no_bom: 'true',
             });
             onSave(); return;
@@ -2337,12 +2363,58 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
                   {['1', '2', '3'].map(v => <option key={v} value={v}>ASMBLY {v}</option>)}
                 </select>
               </div>
-              <div>
-                <label className="label">Total length on the drawing <span className="text-red-500">*</span></label>
-                <input className="input" type="number" step="0.01" placeholder="inches, e.g. 34"
-                  value={gen.drawing_total_length_in} onChange={setGenF('drawing_total_length_in')} />
-                <p className="text-[11px] text-gray-400 mt-0.5">The card adds the 0.7&quot; allowance itself.</p>
-              </div>
+              {!isMixed && (
+                <div>
+                  <label className="label">Total length on the drawing <span className="text-red-500">*</span></label>
+                  <input className="input" type="number" step="0.01" placeholder="inches, e.g. 34"
+                    value={gen.drawing_total_length_in} onChange={setGenF('drawing_total_length_in')} />
+                  <p className="text-[11px] text-gray-400 mt-0.5">The card adds the 0.7&quot; allowance itself.</p>
+                </div>
+              )}
+              {/* A 2in1 / 3in1 can carry elements of different lengths. */}
+              {inN > 1 && (
+                <div className="col-span-2">
+                  <div className="flex rounded-lg border border-gray-200 overflow-hidden text-xs">
+                    {[[false, `All ${inN} elements the same length`], [true, 'Different lengths']].map(([m, label]) => (
+                      <button key={String(m)} type="button" onClick={() => { setMixed(m); setPreview(null); setError(''); }}
+                        className={`flex-1 px-3 py-1.5 ${mixed === m ? 'bg-cyan-50 text-cyan-800 font-medium' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {isMixed && (
+                    <div className="mt-2 space-y-2">
+                      {lens.map((l, i) => (
+                        <div key={i} className="flex items-end gap-2">
+                          <span className="w-5 pb-2 text-sm font-bold text-gray-700">{LEN_LABELS[i]}</span>
+                          <div className="flex-1">
+                            {i === 0 && <label className="label text-xs">Length on the drawing (in) <span className="text-red-500">*</span></label>}
+                            <input className="input" type="number" step="0.01" placeholder="e.g. 52.27" value={l.length_in} onChange={setLen(i, 'length_in')} />
+                          </div>
+                          <div className="w-32">
+                            {i === 0 && <label className="label text-xs">How many in one heater <span className="text-red-500">*</span></label>}
+                            <input className="input" type="number" step="1" min="1" placeholder="e.g. 2" value={l.count} onChange={setLen(i, 'count')} />
+                          </div>
+                          {lens.length > 2 && (
+                            <button type="button" className="pb-2 text-xs text-red-500 hover:underline"
+                              onClick={() => { setLens(ls => ls.filter((_, j) => j !== i)); setPreview(null); }}>Remove</button>
+                          )}
+                        </div>
+                      ))}
+                      <div className="flex items-center justify-between text-[11px] text-gray-500">
+                        <span>
+                          The counts add up to {lens.reduce((a, l) => a + (parseInt(l.count, 10) || 0), 0)} of {inN}. Each length gets its own cutting length, cold zone, pins and wire length;
+                          the same wire is used for all wherever it fits. The card adds the 0.7&quot; allowance itself.
+                        </span>
+                        {lens.length < inN && (
+                          <button type="button" className="ml-2 flex-shrink-0 text-brand-600 hover:underline"
+                            onClick={() => { setLens(ls => [...ls, blankLen()]); setPreview(null); }}>+ Another length</button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="col-span-2">
                 <label className="label">Fixture type <span className="text-red-500">*</span></label>
                 <input className="input" placeholder="as it should read on the card"
@@ -2372,7 +2444,36 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
                 className="text-xs text-brand-600 hover:underline">
                 {showOverrides ? 'Hide' : 'Set'} cold zone or terminal pin by hand
               </button>
-              {showOverrides && (
+              {showOverrides && isMixed && (
+                <div className="mt-2 p-3 rounded-lg bg-gray-50 border border-gray-100 space-y-3">
+                  {lens.map((l, i) => {
+                    const g = preview?.card?.lengthGroups?.[i];
+                    return (
+                      <div key={i}>
+                        <div className="text-xs font-semibold text-gray-700 mb-1">{LEN_LABELS[i]} — {l.length_in || '?'}&quot; × {l.count || '?'}</div>
+                        <div className="grid grid-cols-4 gap-2">
+                          {[
+                            ['cold_zone_big_in', 'Cold zone big', g?.coldZoneBigIn],
+                            ['cold_zone_small_in', 'Cold zone small', g?.coldZoneSmallIn],
+                            ['terminal_pin_big_in', 'Pin big', g?.terminalPinBig?.derivedStuds],
+                            ['terminal_pin_small_in', 'Pin small', g?.terminalPinSmall?.derivedStuds],
+                          ].map(([k, label, derived]) => (
+                            <div key={k}>
+                              <label className="label text-[11px]">{label} (in)</label>
+                              <input className="input" type="number" step="0.01" value={l[k]} onChange={setLen(i, k)}
+                                placeholder={derived != null ? `${derived}` : 'blank'} />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <p className="text-[11px] text-gray-500 leading-relaxed">
+                    Each length on its own. Leave blank and the policy decides; the grey figure is what it gives.
+                  </p>
+                </div>
+              )}
+              {showOverrides && !isMixed && (
                 <div className="grid grid-cols-2 gap-3 mt-2 p-3 rounded-lg bg-gray-50 border border-gray-100">
                   {[
                     ['cold_zone_big_in', 'Cold zone big (in)', preview?.card?.coldZoneBigIn],
@@ -2399,28 +2500,38 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
                 <div className="px-3 py-2 bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
                   What the card will say
                 </div>
-                {[
-                  ['Wire gauge', preview.card.gauge == null
-                    ? 'none fits — will print blank'
-                    : `${preview.card.gauge} SWG · ${preview.card.wire?.ohms_per_m} Ω/mtr · ${preview.card.wire?.mandrel_mm} mandrel`
-                      + (preview.card.doubleCoil ? ' · DOUBLE COIL' : '')],
-                  ['Ohms range', preview.card.ohmsRangeMid == null ? '—'
-                    : `${preview.card.ohmsRangeMin} – ${preview.card.ohmsRangeMid} – ${preview.card.ohmsRangeMax}`],
-                  ['Ohms after draw', `${preview.card.ohmsAfterDrawMin} – ${preview.card.ohmsAfterDraw} – ${preview.card.ohmsAfterDrawMax}`],
-                  ['Cutting length', `${preview.card.cuttingLengthIn}" · ${preview.card.cuttingLengthMm} mm (${(preview.card.tubeDrawPct * 100).toFixed(1)}% draw)`],
-                  ['Spring range', `${preview.card.springWindowLowIn}" to ${preview.card.springWindowHighIn}"`],
-                  ['Cold zone', `${preview.card.coldZoneBigIn}" / ${preview.card.coldZoneSmallIn}"`],
-                  ['Terminal pin', `${preview.card.terminalPinBig?.studs}" / ${preview.card.terminalPinSmall?.studs}"`
-                    + (preview.card.terminalPinBig?.overridden ? ` — set by hand, the cold zone gives ${preview.card.terminalPinBig.derivedStuds}"` : '')],
-                  ['Pins it takes', preview.pins
-                    ? `${preview.pins.groupLabel}: ${preview.pins.big || 'none in this group'} + ${preview.pins.small || 'none in this group'}`
-                    : '—'],
-                  ['Punching', preview.head.punching],
-                  ['Job card(s)', preview.split.names.map((nm, i) => `${nm} (${preview.split.quantities[i]})`).join(', ')],
-                ].map(([k, v]) => (
+                {(() => {
+                  const c = preview.card;
+                  // A mixed-length heater shows each length on its own line.
+                  const lg = c.lengthGroups;
+                  const per = (fn) => (lg ? lg.map(g => `${g.label} ×${g.count}: ${fn(g)}`).join('\n') : fn(c));
+                  const wire = (x) => (x.gauge == null ? 'none fits — will print blank'
+                    : `${x.gauge} SWG · ${x.wire?.ohms_per_m} Ω/mtr · ${x.wire?.mandrel_mm} mandrel` + (x.doubleCoil ? ' · DOUBLE COIL' : ''));
+                  const pinsLine = (p) => `${p.big || 'none in this group'} + ${p.small || 'none in this group'}`;
+                  return [
+                    ...(lg ? [['Element lengths', lg.map(g => `${g.label} ${g.drawingTotalLengthIn}" × ${g.count}`).join(' · ')]] : []),
+                    ['Wire gauge', lg && c.commonWire !== 'separate'
+                      ? wire(c) + (c.commonWire === 'spool' ? ' — same wire for every length' : ' — same gauge, own spool per length')
+                      : per(wire)],
+                    ['Ohms range', per(x => (x.ohmsRangeMid == null ? '—' : `${x.ohmsRangeMin} – ${x.ohmsRangeMid} – ${x.ohmsRangeMax}`))],
+                    ['Ohms after draw', `${c.ohmsAfterDrawMin} – ${c.ohmsAfterDraw} – ${c.ohmsAfterDrawMax}`],
+                    ['Cutting length', per(x => `${x.cuttingLengthIn}" · ${x.cuttingLengthMm} mm (${(x.tubeDrawPct * 100).toFixed(1)}% draw)`)],
+                    ['Spring range', per(x => `${x.springWindowLowIn}" to ${x.springWindowHighIn}"`)],
+                    ['Cold zone', per(x => `${x.coldZoneBigIn}" / ${x.coldZoneSmallIn}"`)],
+                    ['Terminal pin', per(x => `${x.terminalPinBig?.studs}" / ${x.terminalPinSmall?.studs}"`
+                      + (x.terminalPinBig?.overridden ? ` — set by hand, the cold zone gives ${x.terminalPinBig.derivedStuds}"` : ''))],
+                    ['Pins it takes', preview.pins
+                      ? `${preview.pins.groupLabel}: ` + (preview.pins.perLength
+                        ? '\n' + preview.pins.perLength.map(p => `${p.label} ×${p.count}: ${pinsLine(p)}`).join('\n')
+                        : pinsLine(preview.pins))
+                      : '—'],
+                    ['Punching', preview.head.punching],
+                    ['Job card(s)', preview.split.names.map((nm, i) => `${nm} (${preview.split.quantities[i]})`).join(', ')],
+                  ];
+                })().map(([k, v]) => (
                   <div key={k} className="flex gap-3 px-3 py-1.5">
                     <span className="w-36 flex-shrink-0 text-gray-500">{k}</span>
-                    <span className="font-mono text-gray-800 break-words">{v}</span>
+                    <span className="font-mono text-gray-800 break-words whitespace-pre-line">{v}</span>
                   </div>
                 ))}
                 {[...(preview.card.warnings || []), ...(preview.notes || [])].map((w, i) => (

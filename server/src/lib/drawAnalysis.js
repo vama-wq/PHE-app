@@ -100,7 +100,9 @@ async function drawAnalysis(db, startISO, endISO) {
   for (const c of tubeCards) {
     const sp = c.generated_spec || {}, k = sp.computed || {}, inp = sp.input || {};
     const cutMm = num(k.cuttingLengthMm), tlIn = num(k.totalLengthIn);
-    if (!cutMm || !tlIn) { tubeNoFigures++; continue; }
+    // A heater of mixed element lengths (owner, 22 Dec 2026) has no one length
+    // to hold Stage 8 against.
+    if (!cutMm || !tlIn || k.lengthGroups) { tubeNoFigures++; continue; }
     const mat = inp.tubeMaterial || c.tube_material || '';
     const dia = num(inp.tubeDiameterMm) || num(c.tube_diameter);
     const drawingIn = num(inp.drawingTotalLengthIn) ?? round(tlIn - E.TOTAL_LENGTH_ALLOWANCE_IN, 2);
@@ -128,7 +130,7 @@ async function drawAnalysis(db, startISO, endISO) {
   const ohms = [];
   for (const c of ohmCards) {
     const sp = c.generated_spec || {}, k = sp.computed || {}, inp = sp.input || {};
-    if (num(k.ohmsAfterDraw) == null || num(k.ohmsRangeMid) == null) { ohmNoFigures++; continue; }
+    if (num(k.ohmsAfterDraw) == null || num(k.ohmsRangeMid) == null || k.commonWire === 'separate') { ohmNoFigures++; continue; }
     const mat = inp.tubeMaterial || c.tube_material || '';
     const dia = num(inp.tubeDiameterMm) || num(c.tube_diameter);
     const s3 = avgOf(v(c.id, 3)), s7 = hvOhms(v(c.id, 7)), s9 = hvOhms(v(c.id, 9)), s27 = hvOhms(v(c.id, 27));

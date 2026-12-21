@@ -87,11 +87,28 @@ async function cardSpecPins(db, card) {
   const big = Number(c?.terminalPinBig?.studs), small = Number(c?.terminalPinSmall?.studs);
   if (!c || !stud || !(big > 0) || !(small > 0)) return null;
   const elements = Math.max(1, parseInt(c.elements, 10) || 1);
-  const pieces = (Number(card.qty) || 0) * elements;
-  const { group, found, missing } = await groups.groupPins(db, { stud, big, small, group: groups.specGroup(g) });
-  const rows = pieces > 0 ? found.map(f => ({ inventory_item_id: f.item.id, qty: pieces, item_code: f.item.item_code })) : [];
-  return { rows, missing, group,
-           label: `${stud} ${big}"${small !== big ? ` / ${small}"` : ''} × ${elements} element${elements === 1 ? '' : 's'} · ${groups.groupLabel(group)}` };
+  // A heater whose elements are not all one length (owner, 22 Dec 2026) takes
+  // each length's own pins for as many elements as are that length.
+  const parts = Array.isArray(c.lengthGroups) && c.lengthGroups.length
+    ? c.lengthGroups.map(x => ({ count: parseInt(x.count, 10) || 0, big: Number(x.terminalPinBig?.studs), small: Number(x.terminalPinSmall?.studs) }))
+    : [{ count: elements, big, small }];
+  if (parts.some(p => !(p.big > 0) || !(p.small > 0))) return null;
+  const group = groups.specGroup(g);
+  const byItem = new Map(), missing = [];
+  let picked = group;
+  for (const p of parts) {
+    const pieces = (Number(card.qty) || 0) * p.count;
+    const r = await groups.groupPins(db, { stud, big: p.big, small: p.small, group });
+    picked = r.group;
+    for (const m of r.missing) if (!missing.includes(m)) missing.push(m);
+    if (pieces > 0) for (const f of r.found) {
+      const row = byItem.get(f.item.id) || { inventory_item_id: f.item.id, qty: 0, item_code: f.item.item_code };
+      row.qty += pieces; byItem.set(f.item.id, row);
+    }
+  }
+  const one = (p) => `${p.big}"${p.small !== p.big ? ` / ${p.small}"` : ''} × ${p.count} element${p.count === 1 ? '' : 's'}`;
+  return { rows: [...byItem.values()], missing, group: picked,
+           label: `${stud} ${parts.map(one).join(' + ')} · ${groups.groupLabel(picked)}` };
 }
 
 // The terminal pin group an app-made card names, for showing on the card's

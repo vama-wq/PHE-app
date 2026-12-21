@@ -663,6 +663,181 @@ function buildJobCard(input) {
   };
 }
 
+// ── Elements of different lengths in one assembly (owner, 22 Dec 2026) ──────
+// A 3in1 QU flange heater is two elements at 52.27" and one at 47.03" on one
+// flange. Every element carries the same wattage — the stated total split by
+// the in-1 count — so the same ohms; only what follows from the length differs:
+// tube draw, cutting length, cold zone, terminal pins and the wire length.
+// Each length is worked out exactly as a card of that length alone would be.
+// Then the wire is made common wherever it can be (owner: "try in most
+// probabilities to not change the wire"): first one wire whose spools fit
+// every length's wire length, then one gauge with a spool that fits each, and
+// only when neither exists a gauge of its own for each length.
+const LENGTH_LABELS = 'ABCDEFGH';
+
+// [{ length_in, count, cold_zone_big_in, … }] (or camelCase) → groups, merged
+// where the same length is given twice. Throws a planner-readable message.
+function normaliseElementLengths(raw) {
+  let list = raw;
+  if (typeof list === 'string') { try { list = JSON.parse(list); } catch { throw new Error('Element lengths could not be read.'); } }
+  if (!Array.isArray(list)) throw new Error('Element lengths could not be read.');
+  const pick = (o, a, b) => (o[a] != null && String(o[a]).trim() !== '' ? o[a] : o[b]);
+  const out = [];
+  for (const [i, e] of list.entries()) {
+    if (!e) continue;
+    const lengthIn = Number(pick(e, 'length_in', 'lengthIn'));
+    const count = Number(pick(e, 'count', 'count'));
+    if (!(lengthIn > 0)) throw new Error(`Length ${i + 1}: the drawing length must be greater than zero.`);
+    if (!(Number.isInteger(count) && count >= 1)) throw new Error(`Length ${i + 1}: how many elements are ${lengthIn}" must be a whole number, 1 or more.`);
+    const opt = (a, b) => { const v = pick(e, a, b); return v == null || String(v).trim() === '' ? null : v; };
+    const g = {
+      lengthIn, count,
+      coldZoneBigIn: opt('cold_zone_big_in', 'coldZoneBigIn'), coldZoneSmallIn: opt('cold_zone_small_in', 'coldZoneSmallIn'),
+      terminalPinBigIn: opt('terminal_pin_big_in', 'terminalPinBigIn'), terminalPinSmallIn: opt('terminal_pin_small_in', 'terminalPinSmallIn'),
+    };
+    const same = out.find(o => o.lengthIn === g.lengthIn && o.coldZoneBigIn == g.coldZoneBigIn && o.coldZoneSmallIn == g.coldZoneSmallIn
+      && o.terminalPinBigIn == g.terminalPinBigIn && o.terminalPinSmallIn == g.terminalPinSmallIn);
+    if (same) same.count += g.count; else out.push(g);
+  }
+  if (out.length > LENGTH_LABELS.length) throw new Error(`At most ${LENGTH_LABELS.length} different lengths.`);
+  return out;
+}
+
+// The one wire for every length, if there is one. `windows` are each length's
+// wire-length windows; every element has the same ohms after draw. Each spool
+// is wound at its own gauge's draw (or the planner's forced draw), exactly as
+// chooseWire checks a single card, and the odd last-resort 24 SWG spools are
+// left out. Returns { level: 'spool' | 'gauge', gauge, pct, perGroup, common }
+// or null when no gauge reaches every length.
+function commonWire({ material, ohmsAfterDraw, wattage, dia, windows, drawOverride }) {
+  const rows = (WIRE_TABLES[dia] || WIRE_TABLES[8]).rows.filter(w => !w.excluded && !w.lastResort);
+  const byGauge = new Map();
+  for (const w of rows) {
+    const pct = drawOverride != null ? drawOverride : wireDrawPct(material, w.gauge, wattage, dia);
+    if (pct == null) continue;
+    const springIn = springLengthIn(ohmsAfterDraw * (1 + pct), w);
+    const fits = windows.map(win => springIn >= win.lowIn && springIn <= win.highIn);
+    if (!fits.some(Boolean)) continue;
+    if (!byGauge.has(w.gauge)) byGauge.set(w.gauge, { gauge: w.gauge, pct, perGroup: windows.map(() => []), common: [] });
+    const g = byGauge.get(w.gauge);
+    const s = { ...w, springLengthIn: round(springIn, 4) };
+    fits.forEach((f, i) => { if (f) g.perGroup[i].push(s); });
+    if (fits.every(Boolean)) g.common.push(s);
+  }
+  const all = [...byGauge.values()];
+  for (const g of all) { g.common.sort((a, b) => a.springLengthIn - b.springLengthIn); g.perGroup.forEach(p => p.sort((a, b) => a.springLengthIn - b.springLengthIn)); }
+  // Most spools first — the gauge most likely to be on the rack, the same
+  // reason the single-length card ranks by it — then the shortest coil.
+  const spool = all.filter(g => g.common.length)
+    .sort((a, b) => b.common.length - a.common.length || a.common[0].springLengthIn - b.common[0].springLengthIn)[0];
+  if (spool) return { level: 'spool', ...spool };
+  const minFit = (g) => Math.min(...g.perGroup.map(p => p.length));
+  const gauge = all.filter(g => minFit(g) > 0).sort((a, b) => minFit(b) - minFit(a) || a.gauge - b.gauge)[0];
+  return gauge ? { level: 'gauge', ...gauge } : null;
+}
+
+function buildMultiLengthCard(input) {
+  const { elementLengths, ...base } = input;
+  let groups;
+  try { groups = normaliseElementLengths(elementLengths); } catch (e) { return { ok: false, error: e.message }; }
+  if (!groups.length) return { ok: false, error: 'Give at least one element length.' };
+  // One length after all: an ordinary card, its overrides taken from the row.
+  if (groups.length === 1) {
+    const g = groups[0];
+    return buildJobCard({ ...base, drawingTotalLengthIn: g.lengthIn,
+      coldZoneBigIn: g.coldZoneBigIn, coldZoneSmallIn: g.coldZoneSmallIn,
+      terminalPinBigIn: g.terminalPinBigIn, terminalPinSmallIn: g.terminalPinSmallIn });
+  }
+
+  // The counts must add up to the assembly the item is — the wattage split
+  // rides on it, so a mismatch is refused, never guessed.
+  const watts = Number(base.wattage);
+  const named = perElementWattage(watts, `${base.drawingNumber || ''} ${base.productCode || ''}`, base.elementsPerAssembly);
+  const sum = groups.reduce((a, g) => a + g.count, 0);
+  if (named.elements !== sum) {
+    return { ok: false, error: named.elements > 1
+      ? `The lengths add up to ${sum} element${sum === 1 ? '' : 's'}, but this heater is a ${named.elements}in1 (${named.source}). The counts must add up to ${named.elements}.`
+      : `The lengths add up to ${sum} elements, but the drawing name does not say how many are in the heater — set "Elements in the assembly" to ${sum} if that is right.` };
+  }
+
+  const built = [];
+  for (const [i, g] of groups.entries()) {
+    const card = buildJobCard({ ...base, drawingTotalLengthIn: g.lengthIn,
+      coldZoneBigIn: g.coldZoneBigIn, coldZoneSmallIn: g.coldZoneSmallIn,
+      terminalPinBigIn: g.terminalPinBigIn, terminalPinSmallIn: g.terminalPinSmallIn });
+    if (!card.ok) return { ok: false, error: `${LENGTH_LABELS[i]} (${g.lengthIn}"): ${card.error}` };
+    built.push({ label: LENGTH_LABELS[i], count: g.count, card });
+  }
+
+  // ── One wire for every length, wherever it can be made ──
+  const first = built[0].card;
+  const D = first.tubeDiameterMm;
+  const drawOverride = base.wireDrawPctOverride == null || String(base.wireDrawPctOverride).trim() === '' ? null : Number(base.wireDrawPctOverride);
+  const ownGauge = built.map(b => b.card.gauge);
+  const anyDouble = built.some(b => b.card.doubleCoil);
+  const common = anyDouble ? null : commonWire({
+    material: first.material, ohmsAfterDraw: (Number(base.voltage) ** 2) / first.wattage, wattage: first.wattage, dia: D,
+    windows: built.map(b => ({ lowIn: b.card.springWindowLowIn, highIn: b.card.springWindowHighIn })), drawOverride,
+  });
+  const notes = [];
+  if (common) {
+    const ohms = (Number(base.voltage) ** 2) / first.wattage;
+    const mid = ohms * (1 + common.pct);
+    built.forEach((b, i) => {
+      const spools = common.level === 'spool' ? common.common : common.perGroup[i];
+      const changed = b.card.gauge !== common.gauge;
+      b.card = {
+        ...b.card,
+        wireDrawPct: common.pct, gauge: common.gauge, wire: { ...spools[0] },
+        springLengthIn: spools[0].springLengthIn, spoolOptions: spools,
+        ohmsRangeMid: round(mid, 4), ohmsRangeMin: round(mid * 0.99, 4), ohmsRangeMax: round(mid * 1.01, 4),
+        gaugeResolution: 'common', gaugeAlternatives: [], leastCoilOption: null, usedLastResort: false,
+        // The single-length gauge notes no longer describe what was chosen.
+        warnings: b.card.warnings.filter(w => !/gauges fit|The shortest coil would instead|No wire in the table reaches/.test(w)),
+        ownGauge: changed ? b.card.gauge : undefined,
+      };
+    });
+    const wins = built.map(b => `${b.label} ${b.card.springWindowLowIn.toFixed(2)}" to ${b.card.springWindowHighIn.toFixed(2)}"`).join(', ');
+    notes.push(common.level === 'spool'
+      ? `Same wire for every length: ${common.gauge} SWG at ${(common.pct * 100).toFixed(1)}% — ${common.common.length} spool${common.common.length === 1 ? '' : 's'} of it fit every wire length (${wins}), so the coil is wound off one spool.`
+      : `Same gauge for every length: ${common.gauge} SWG at ${(common.pct * 100).toFixed(1)}%. No one spool fits every wire length (${wins}), so each length names the spools of it that fit its own.`);
+    const moved = built.filter((b, i) => ownGauge[i] != null && ownGauge[i] !== common.gauge);
+    if (moved.length) notes.push(`On ${moved.length === 1 ? 'its' : 'their'} own, ${moved.map(b => `${b.label} would have taken ${b.card.ownGauge} SWG`).join(', ')}.`);
+  } else {
+    notes.push(anyDouble
+      ? `${built.filter(b => b.card.doubleCoil).map(b => b.label).join(', ')} needs a double coil, so each length keeps its own wire: ${built.map(b => `${b.label} ${b.card.gauge ?? '—'} SWG${b.card.doubleCoil ? ' double' : ''}`).join(', ')}.`
+      : `No one gauge reaches every wire length, so each length has its own wire: ${built.map(b => `${b.label} ${b.card.gauge ?? '—'} SWG`).join(', ')}.`);
+  }
+
+  // Warnings every length shares are said once; the rest name their length.
+  const warnings = [];
+  const seen = new Set();
+  for (const b of built) {
+    for (const w of b.card.warnings) {
+      if (seen.has(w)) continue;
+      const everywhere = built.every(x => x.card.warnings.includes(w));
+      if (everywhere) { seen.add(w); warnings.push(w); } else warnings.push(`${b.label} (${b.card.drawingTotalLengthIn}"): ${w}`);
+    }
+  }
+  warnings.push(`Two or more lengths in one heater: ${built.map(b => `${b.label} ${b.card.drawingTotalLengthIn}" × ${b.count}`).join(', ')} — every element ${round(first.wattage, 2)} W.`, ...notes);
+
+  const lengthGroups = built.map(b => {
+    const { warnings: _w, ...card } = b.card;
+    return { label: b.label, count: b.count, ...card };
+  });
+  // The top-level figures are A's, so anything that reads one card's figures
+  // still reads real ones; everything that must count each length reads
+  // lengthGroups (lib/cardSpec.js, lib/terminals.js, the printed sheet).
+  return {
+    ...lengthGroups[0],
+    label: undefined, count: undefined,
+    ok: true,
+    lengthGroups,
+    commonWire: common ? common.level : 'separate',
+    warnings,
+  };
+}
+
 // Policy Step 6's stud sizing, ported from the workbook (D26/F26/H26).
 // D26 = CZ/121.5*100+1; F26 = ceil(D26) — that is the terminal pin the policy
 // states (3" for a 2" zone, 4" for a 3" one) and the value the real cards show.
@@ -686,7 +861,7 @@ function pinFor(coldZoneIn, forcedStuds, dia = 8, material = 'steel') {
 function round(n, dp) { const f = 10 ** dp; return Math.round(n * f) / f; }
 
 module.exports = {
-  buildJobCard, chooseWire, springLengthIn,
+  buildJobCard, buildMultiLengthCard, normaliseElementLengths, commonWire, LENGTH_LABELS, chooseWire, springLengthIn,
   materialClass, tubeGrade, tubeDrawPct, tubeDrawByDrawing, wireDrawPct, standardColdZone, perElementWattage, terminalPin, pinFor,
   tubeDrawOverrideForOrder, TUBE_DRAW_ORDER_OVERRIDE,
   TUBE_DRAW, WIRE_DRAW, SPRING_DIVISORS, TOTAL_LENGTH_ALLOWANCE_IN, ROW19_STEP_DOWN_MM, TIE_BREAK,

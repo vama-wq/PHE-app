@@ -438,7 +438,7 @@ async function generateJobCard(db, { body: reqBody, user, log = logActivity }) {
           input: { tubeMaterial: item.tube_material, tubeDiameterMm: item.tube_diameter,
                    wattage: item.wattage, voltage: item.voltage,
                    drawingNumber: item.drawing_number, productCode: item.product_code,
-                   drawingTotalLengthIn: answers.drawing_total_length_in,
+                   drawingTotalLengthIn: draft.drawingTotalLengthIn ?? answers.drawing_total_length_in,
                    coldZoneBigIn: answers.cold_zone_big_in, coldZoneSmallIn: answers.cold_zone_small_in,
                    wireDrawPctOverride: answers.wire_draw_pct_override,
                    tubeDrawPctOverride: draft.tubeDrawPctOverride,
@@ -446,7 +446,9 @@ async function generateJobCard(db, { body: reqBody, user, log = logActivity }) {
                    terminalPinBigIn: answers.terminal_pin_big_in,
                    terminalPinSmallIn: answers.terminal_pin_small_in,
                    // The group its terminal pins come from (owner, 26 Oct 2026).
-                   terminalGroup: draft.terminalGroup },
+                   terminalGroup: draft.terminalGroup,
+                   // Elements of different lengths in one heater (owner, 22 Dec 2026).
+                   ...(draft.elementLengths ? { elementLengths: draft.elementLengths } : {}) },
           sheet: { ...draft.sheets[i], cardNo: numbers[i] },
           provenance: draft.provenance,
           // The figures this card was built from, frozen. The card is
@@ -517,7 +519,8 @@ async function bomReviewBlock(db, item) {
 // fallback only for specs written before the freeze existed.
 function cardFromSpec(spec) {
   if (spec && spec.computed && spec.computed.ok) return spec.computed;
-  return require('../lib/jobCardEngine').buildJobCard(spec.input);
+  const E = require('../lib/jobCardEngine');
+  return spec?.input?.elementLengths ? E.buildMultiLengthCard(spec.input) : E.buildJobCard(spec.input);
 }
 
 // ── Terminal pins of ONE job card (owner, 6 Oct 2026; lib/terminals.js) ──────

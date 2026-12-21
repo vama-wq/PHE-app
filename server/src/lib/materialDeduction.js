@@ -56,7 +56,17 @@ const isIncoloy = (tube) => /incoloy/i.test(tube?.name || '') || /^TUB-INC/i.tes
 // generator, or uploaded) still goes by what was typed.
 async function cardCutting(db, jc) {
   const L = cardLengths(await specForCard(db, jc));
-  return L && L.cutMm ? { mm: L.cutMm, elements: L.elements } : null;
+  return L && L.cutMm ? { mm: L.cutMm, elements: L.elements, lengths: L.lengths || null } : null;
+}
+
+// How the card's tube was worked out, for the stock note. A heater whose
+// elements are not all one length (owner, 22 Dec 2026) names each length.
+function cutHow(cut, qty, lenMm, lengths) {
+  if (cut?.lengths) {
+    return cut.lengths.map(l => `${l.cutMm}mm × ${qty * l.count} (${qty} × ${l.count})`).join(' + ')
+      + ` job card cutting lengths (${cut.elements}in1)`;
+  }
+  return `${lenMm}mm job card cutting length × ${cut.elements > 1 ? `${lengths} (${qty} × ${cut.elements}in1)` : `${qty} pcs`}`;
 }
 
 // The share of a card's Stage 5 tube held by split cards since through QC or
@@ -257,9 +267,7 @@ async function applyMaterialDeductions(db, jobCardId, stageNo, isDone, userId) {
       }
       const usedFt = r4((lenMm * lengths) / 304.8);   // cutting length × lengths cut → feet
       const scrapFt = r4((scrapIn * qty) / 12);    // per-piece scrap × qty → feet
-      const howCut = cut
-        ? `${lenMm}mm job card cutting length × ${cut.elements > 1 ? `${lengths} (${qty} × ${cut.elements}in1)` : `${qty} pcs`}`
-        : `${lenMm}mm as typed at Stage 5 × ${qty} pcs`;
+      const howCut = cut ? cutHow(cut, qty, lenMm, lengths) : `${lenMm}mm as typed at Stage 5 × ${qty} pcs`;
       if (usedFt > 0) await consumeFifo(db, tube.id, usedFt, { type: 'dispatch_to_production', jobCardId: jcId, note: `Tube used ${usedFt} ft (${howCut}) — ${detail}`, userId });
       if (scrapFt > 0) await consumeFifo(db, tube.id, scrapFt, { type: 'scrap', jobCardId: jcId, note: `Scrap tube ${scrapFt} ft (${scrapIn}in × ${qty} pcs) — ${detail}`, userId });
       await db.run('UPDATE job_cards SET tube_deducted=TRUE, tube_used_qty=$1, tube_scrap_qty=$2 WHERE id=$3', [usedFt, scrapFt, jobCardId]);
@@ -347,7 +355,7 @@ async function applyMaterialDeductions(db, jobCardId, stageNo, isDone, userId) {
         const totalInches = (lenMm * lengths) / 25.4;
         mgoKg = r4(totalInches * mgoKgPerInch);
       }
-      const mgoHow = cut ? `${lenMm}mm job card cutting length × ${cut.elements > 1 ? `${lengths} (${qty} × ${cut.elements}in1)` : `${qty} pcs`}` : `${lenMm}mm × ${qty} pcs`;
+      const mgoHow = cut ? cutHow(cut, qty, lenMm, lengths) : `${lenMm}mm × ${qty} pcs`;
       if (pvcQty > 0) await consumeFifo(db, pvc.id, pvcQty, { type: 'dispatch_to_production', jobCardId: jcId, note: `Filling bush ${pvcQty} pcs (2 × ${cut && cut.elements > 1 ? `${lengths} elements (${qty} × ${cut.elements}in1)` : `${qty} pcs`}, ${dia}mm dia) — ${detail}`, userId });
       if (mgoKg > 0) await consumeFifo(db, mgo.id, mgoKg, { type: 'dispatch_to_production', jobCardId: jcId, note: `MGO powder ${mgoKg} kg (${dia}mm dia, ${mgoHow}) — ${detail}`, userId });
       await db.run('UPDATE job_cards SET fill_deducted=TRUE, fill_pvc_qty=$1, fill_mgo_qty=$2 WHERE id=$3', [pvcQty || null, mgoKg || null, jobCardId]);
