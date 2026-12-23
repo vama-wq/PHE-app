@@ -46,10 +46,30 @@ const TOOL = {
           required: ['po_item_id', 'description_on_invoice', 'billed_qty', 'unit_on_invoice', 'rate', 'amount'],
         },
       },
+      // One file can hold more than one bill (owner, 23 Dec 2026: P PHE 41's
+      // PDF was OMPE/186 on page 1 and OMPE/189 on page 2, and only the first
+      // was read). The figures above are the FIRST bill's; the others are
+      // listed here so the receive form can warn before anything is saved.
+      other_invoices: {
+        type: 'array',
+        description: 'Every OTHER invoice in this file (a different invoice number), in page order. Empty when the file is one invoice, even over several pages.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            invoice_no: { type: ['string', 'null'] },
+            invoice_date: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
+            grand_total: { type: ['number', 'null'], description: 'the invoice total with GST' },
+            po_item_ids: { type: 'array', items: { type: 'integer' }, description: 'our PO lines this other invoice is for' },
+            summary: { type: 'string', description: 'its lines in a few words, e.g. "5900 m of 1.5 sqmm @ 27, freight 400"' },
+          },
+          required: ['invoice_no', 'invoice_date', 'grand_total', 'po_item_ids', 'summary'],
+        },
+      },
       confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
       notes: { type: 'string', description: 'anything the person checking should look at: an unclear digit, a line that matched no PO line, a unit that differs from the PO' },
     },
-    required: ['readable', 'invoice_no', 'invoice_date', 'gst_percent', 'packaging_forwarding', 'lines', 'confidence', 'notes'],
+    required: ['readable', 'invoice_no', 'invoice_date', 'gst_percent', 'packaging_forwarding', 'lines', 'other_invoices', 'confidence', 'notes'],
   },
 };
 
@@ -58,7 +78,9 @@ const PROMPT = (po, lines) => `This is a supplier's tax invoice received with a 
 Our PO lines, with the id to use for po_item_id:
 ${lines.map(l => `  id ${l.id}: "${l.description}" — ordered ${l.qty} ${l.unit || ''} @ ₹${l.rate}`).join('\n')}
 
-Read the figures EXACTLY as printed. Match each invoice line to the PO line it is for (by description, size and unit); leave out invoice lines that are for none of them and mention them in notes. A quantity, rate or number that is not clearly legible is null, never a guess. Rate and amount are before GST. If the invoice is in another unit from the PO line (kg against pieces or feet, or the other way round), give the invoice figures as printed, give the invoice's unit in unit_on_invoice, and say so in notes. Our own GSTIN 24ABGFP7267B1ZA is the buyer's — ignore it. Call invoice_figures once.`;
+Read the figures EXACTLY as printed. Match each invoice line to the PO line it is for (by description, size and unit); leave out invoice lines that are for none of them and mention them in notes. A quantity, rate or number that is not clearly legible is null, never a guess. Rate and amount are before GST. If the invoice is in another unit from the PO line (kg against pieces or feet, or the other way round), give the invoice figures as printed, give the invoice's unit in unit_on_invoice, and say so in notes. Our own GSTIN 24ABGFP7267B1ZA is the buyer's — ignore it.
+
+The file can hold MORE THAN ONE invoice — another page with a different invoice number (pages that continue the same invoice number are the same invoice). Read every page. Give the figures of the FIRST invoice only in invoice_no, invoice_date, gst_percent, packaging_forwarding and lines — never add another invoice's quantities, freight or totals into them — and list each other invoice in other_invoices with its number, date, total with GST, the PO lines it is for and a short summary. Call invoice_figures once.`;
 
 async function readInvoice({ buffer, mimetype, po, lines }) {
   const client = getClient();
@@ -88,6 +110,10 @@ async function readInvoice({ buffer, mimetype, po, lines }) {
   const out = call.input;
   const ids = new Set(lines.map(l => l.id));
   out.lines = (out.lines || []).filter(l => ids.has(Number(l.po_item_id)));
+  const mainNo = String(out.invoice_no || '').trim().toLowerCase();
+  out.other_invoices = (Array.isArray(out.other_invoices) ? out.other_invoices : [])
+    .filter(o => o && (!mainNo || String(o.invoice_no || '').trim().toLowerCase() !== mainNo))
+    .map(o => ({ ...o, po_item_ids: (o.po_item_ids || []).map(Number).filter(n => ids.has(n)) }));
   return out;
 }
 

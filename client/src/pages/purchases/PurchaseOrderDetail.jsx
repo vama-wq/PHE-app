@@ -1132,6 +1132,32 @@ function ReceiveItemModal({ poId, items: rawItems, allItems = [], onClose, onDon
                     <span className="text-[10px] font-semibold uppercase rounded-full px-2 py-0.5 bg-amber-100 text-amber-800">check carefully</span>
                   )}
                 </div>
+                {/* One file, several bills (owner, 23 Dec 2026: P PHE 41's
+                    page 2 was a second bill and was missed). Only the first
+                    bill is filled in below — the rest are received separately. */}
+                {bill.readable && (bill.other_invoices || []).length > 0 && (
+                  <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 space-y-1">
+                    <p className="font-semibold">
+                      This file has {(bill.other_invoices || []).length + 1} bills — only {bill.invoice_no || 'the first'} is filled in below.
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {(bill.other_invoices || []).map((o, i) => {
+                        const lineNames = (o.po_item_ids || []).map(id => items.find(x => x.id === id)?.description).filter(Boolean);
+                        return (
+                          <li key={i}>
+                            <b>{o.invoice_no || 'another bill'}</b>{o.invoice_date ? ` of ${fmtDate(o.invoice_date)}` : ''}
+                            {o.grand_total != null ? ` — ₹${Number(o.grand_total).toLocaleString('en-IN')} with GST` : ''}
+                            {o.summary ? ` (${o.summary})` : ''}{lineNames.length ? ` · for ${lineNames.join(', ')}` : ''}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <p>
+                      Save only {bill.invoice_no || 'this bill'}'s quantities now — enter what arrived on <b>this</b> bill, so the rest stays open as a balance.
+                      Then receive again with the same file for each other bill, typing its number, date and figures.
+                    </p>
+                  </div>
+                )}
                 {bill.notes && <p className="text-[11px] text-gray-600 whitespace-pre-wrap">{bill.notes}</p>}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
