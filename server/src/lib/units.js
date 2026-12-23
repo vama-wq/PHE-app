@@ -12,11 +12,24 @@ const UNIT_GROUPS = [
   ['set', 'sets'],
   ['box', 'boxes'],
   ['l', 'ltr', 'ltrs', 'litre', 'litres', 'liter', 'liters'],
+  ['mm', 'millimetre', 'millimetres', 'millimeter', 'millimeters'],
+  ['in', 'inch', 'inches'],
 ];
 const normUnit = (u) => String(u || '').trim().toLowerCase().replace(/\.$/, '');
 const unitKey = (u) => { const s = normUnit(u); const g = UNIT_GROUPS.findIndex(x => x.includes(s)); return g >= 0 ? `g${g}` : s; };
 // A blank unit on either side is treated as the same (nothing to convert).
 const sameUnit = (a, b) => !normUnit(a) || !normUnit(b) || unitKey(a) === unitKey(b);
+
+// Lengths convert by a fixed factor, so QC never has to enter one (owner,
+// 23 Dec 2026: tube is bought in metres and stored in feet). Returns how many
+// `poUnit` make ONE `stockUnit` (metres → feet: 0.3048), or null when either is
+// not a length or both are the same.
+const LENGTH_MM = { [unitKey('mm')]: 1, [unitKey('in')]: 25.4, [unitKey('ft')]: 304.8, [unitKey('m')]: 1000 };
+const lengthRatio = (poUnit, stockUnit) => {
+  if (sameUnit(poUnit, stockUnit)) return null;
+  const a = LENGTH_MM[unitKey(poUnit)], b = LENGTH_MM[unitKey(stockUnit)];
+  return a && b ? b / a : null;
+};
 
 // Weighed goods never match the supplier's scale to the gram. On a line bought
 // by weight, a difference within 0.5% of the figure it is checked against is
@@ -27,4 +40,4 @@ const WEIGHT_TOLERANCE = 0.005;
 const isWeightUnit = (u) => { const k = unitKey(u); return k === unitKey('kg') || k === unitKey('g'); };
 const weighAllowance = (unit, base) => (isWeightUnit(unit) ? Math.abs(Number(base) || 0) * WEIGHT_TOLERANCE : 0);
 
-module.exports = { UNIT_GROUPS, normUnit, unitKey, sameUnit, WEIGHT_TOLERANCE, isWeightUnit, weighAllowance };
+module.exports = { UNIT_GROUPS, normUnit, unitKey, sameUnit, lengthRatio, LENGTH_MM, WEIGHT_TOLERANCE, isWeightUnit, weighAllowance };

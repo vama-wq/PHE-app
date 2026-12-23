@@ -382,10 +382,20 @@ export const UNIT_GROUPS = [
   ['kg', 'kgs', 'kilo', 'kilos', 'kilogram', 'kilograms'], ['ft', 'foot', 'feet'],
   ['m', 'mtr', 'mtrs', 'metre', 'metres', 'meter', 'meters'], ['g', 'gm', 'gms', 'gram', 'grams'],
   ['set', 'sets'], ['box', 'boxes'], ['l', 'ltr', 'ltrs', 'litre', 'litres', 'liter', 'liters'],
+  ['mm', 'millimetre', 'millimetres', 'millimeter', 'millimeters'], ['in', 'inch', 'inches'],
 ];
 const normUnit = (u) => String(u || '').trim().toLowerCase().replace(/\.$/, '');
 const unitKey = (u) => { const s = normUnit(u); const g = UNIT_GROUPS.findIndex(x => x.includes(s)); return g >= 0 ? `g${g}` : s; };
 export const sameUnit = (a, b) => !normUnit(a) || !normUnit(b) || unitKey(a) === unitKey(b);
+// Lengths convert by a fixed factor — QC enters nothing for them (owner,
+// 23 Dec 2026). How many poUnit make ONE stockUnit (m → ft: 0.3048), else null.
+// Mirrors server/src/lib/units.js.
+const LENGTH_MM = { [unitKey('mm')]: 1, [unitKey('in')]: 25.4, [unitKey('ft')]: 304.8, [unitKey('m')]: 1000 };
+export const lengthRatio = (poUnit, stockUnit) => {
+  if (sameUnit(poUnit, stockUnit)) return null;
+  const a = LENGTH_MM[unitKey(poUnit)], b = LENGTH_MM[unitKey(stockUnit)];
+  return a && b ? b / a : null;
+};
 // Weighed lines: a difference within 0.5% is scale noise (owner, 3 Oct 2026).
 // Mirrors server/src/lib/units.js.
 export const WEIGHT_TOLERANCE = 0.005;

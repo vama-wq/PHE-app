@@ -5,7 +5,7 @@ const { getDB, logActivity } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
 const { uploadPurchaseQC, uploadPurchaseInvoice, uploadPurchaseReceive, uploadPurchaseItemQC, uploadPurchaseItemQCFields, uploadDebitNote, uploadChatAttachments, parseInvoiceOnly } = require('../middleware/upload');
 const { readInvoice } = require('../lib/invoiceReader');
-const { sameUnit, weighAllowance } = require('../lib/units');
+const { sameUnit, lengthRatio, weighAllowance } = require('../lib/units');
 const { createNotification } = require('./notifications');
 // Owner actions shared with the WhatsApp reply dispatcher (same code, both paths).
 const poActions = require('../services/actions/purchaseOrders');
@@ -31,6 +31,10 @@ function sendActionError(res, result, oldMessages = {}) {
 // exactly what converts one to the other.
 function poToStockUnit(poUnit, stockUnit, per10) {
   if (sameUnit(poUnit, stockUnit)) return { same: true };
+  // Lengths (metres ↔ feet …) convert by their fixed factor; the box then keeps
+  // its ordinary meaning, the weight of 10 pcs (owner, 23 Dec 2026).
+  const fixed = lengthRatio(poUnit, stockUnit);
+  if (fixed) return { same: false, fixed: true, perStockUnit: fixed };
   const p10 = Number(per10);
   if (!(p10 > 0)) return null;                     // different units, nothing to convert with
   return { same: false, perStockUnit: p10 / 10 };  // PO units in ONE stock unit
@@ -74,7 +78,9 @@ async function receiveItemStock(db, po, item, userId, qty) {
   let stockQty = q, convNote = '';
   if (!conv.same) {
     stockQty = Math.round((q / conv.perStockUnit) * 100) / 100;   // PO qty ÷ PO-units-per-stock-unit
-    convNote = ` — ${q} ${item.unit} @ 10 ${invRow.unit} = ${item.qc_weight_10} ${item.unit} → ${stockQty} ${invRow.unit}`;
+    convNote = conv.fixed
+      ? ` — ${q} ${item.unit} = ${stockQty} ${invRow.unit} (1 ${invRow.unit} = ${Math.round(conv.perStockUnit * 1e6) / 1e6} ${item.unit})`
+      : ` — ${q} ${item.unit} @ 10 ${invRow.unit} = ${item.qc_weight_10} ${item.unit} → ${stockQty} ${invRow.unit}`;
   }
   if (!(stockQty > 0)) return;
 
@@ -1540,7 +1546,8 @@ router.post('/:id/items/:itemId/qc', authenticate, authorize('design', 'owner', 
 
     const stockUnit = item.inventory_item_id
       ? (await db.get('SELECT unit FROM inventory_items WHERE id=$1', [item.inventory_item_id]))?.unit : null;
-    const converts = !sameUnit(item.unit, stockUnit);
+    // Lengths convert by their fixed factor, so the box is the weight of 10 pcs as usual.
+    const converts = !sameUnit(item.unit, stockUnit) && !lengthRatio(item.unit, stockUnit);
     if (result !== 'rejected') {
       if (!materialImage) return res.status(400).json({ error: 'A material image is required to approve material' });
       if (!weight_10 || Number(weight_10) <= 0) return res.status(400).json({ error: converts
