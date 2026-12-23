@@ -2689,6 +2689,25 @@ async function initDB(retries = 20, delayMs = 10000) {
     )`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_po_adjustments_po ON purchase_order_adjustments(po_id)`);
 
+    // A unit conversion saved once per item, for a PO unit with no fixed
+    // factor (owner, 23 Dec 2026: "1 kg = 25 ft", "1 set = 1 pc"). Every later
+    // PO line in that unit converts by itself at QC. unit_key is the unit's
+    // group (kg = kgs = kilo), unit_label how it was written.
+    await pool.query(`CREATE TABLE IF NOT EXISTS inventory_unit_conversions (
+      id SERIAL PRIMARY KEY,
+      item_id INTEGER NOT NULL REFERENCES inventory_items(id) ON DELETE CASCADE,
+      unit_key TEXT NOT NULL,
+      unit_label TEXT NOT NULL,
+      stock_per_unit NUMERIC NOT NULL CHECK (stock_per_unit > 0),
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (item_id, unit_key)
+    )`);
+    // What a QC actually put into stock in the item's unit, and how it was
+    // converted — the PO line shows these instead of working them out again.
+    await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS stock_qty_in NUMERIC`);
+    await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS conversion_note TEXT`);
+
       // Seed default users only on first run (empty table)
       const { rows } = await pool.query('SELECT COUNT(*) AS c FROM users');
       if (parseInt(rows[0].c, 10) === 0) {

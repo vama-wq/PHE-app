@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api, { uploadApi } from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
-import { fmtDate, fmtDateTime, ROLE_COLORS, ROLE_LABELS, istTodayInput, sameUnit, lengthRatio, weighAllowance, fmtDateSpan } from '../../lib/utils';
+import { fmtDate, fmtDateTime, ROLE_COLORS, ROLE_LABELS, istTodayInput, sameUnit, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, fmtDateSpan } from '../../lib/utils';
 import Modal from '../../components/ui/Modal';
 import FileUpload from '../../components/ui/FileUpload';
 import {
@@ -157,7 +157,7 @@ export default function PurchaseOrderDetail() {
         </div>
         <div className="card p-5">
           <p className="text-sm text-gray-500 mb-4">
-            For each received item, add a material image and the weight of 10 pcs (or, for a line bought in another unit, what 10 of the item's unit come to), then approve (or reject).
+            For each received item, add a material image and the weight of 10 pcs, then approve (or reject). A line bought in another unit converts into the item's unit by itself.
           </p>
           <div className="space-y-2.5">
             {po.items.map(item => (
@@ -346,6 +346,7 @@ export default function PurchaseOrderDetail() {
           <div className="space-y-2.5">
             {po.items.map(item => (
               <ItemQCRow key={item.id} poId={id} item={item} canQC={canQC} onDone={load} showCosts isOwner={user.role === 'owner'}
+                canSetConversion={['owner', 'admin', 'accounts'].includes(user.role)}
                 canShortClose={['owner', 'accounts'].includes(user.role)} igstPercent={po.igst_percent} />
             ))}
           </div>
@@ -1474,18 +1475,53 @@ function PackagingNoGst({ po, onSaved }) {
   );
 }
 
-function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClose = isOwner, igstPercent = 0 }) {
+function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClose = isOwner, igstPercent = 0, canSetConversion = false }) {
   // Bought in another unit from the one the item is stocked in (copper tube:
   // kg on the PO, feet in stock) — the "weight of 10" box then holds what 10 of
   // the item's unit come to in the PO's unit, and stock comes in converted
   // (owner, 3 Oct 2026).
   const stockUnit = item.item_unit || '';
   const converts = !!stockUnit && !sameUnit(item.unit, stockUnit);
-  // Lengths (metres ↔ feet …) convert by their fixed factor — QC enters only
-  // the weight of 10 pcs, as on any line (owner, 23 Dec 2026). `fixed` is how
-  // many of the PO's unit make one of the item's (m → ft: 0.3048).
+  // Every line bought in another unit converts by itself (owner, 23 Dec 2026)
+  // and QC enters only the weight of 10 pcs: lengths by their fixed factor
+  // (`fixed` = PO units in one stock unit, m → ft 0.3048), weight ↔ pieces
+  // from that weight, anything else by the conversion saved on the item
+  // (`saved` = stock units one PO unit makes, e.g. 1 kg = 25 ft).
   const fixed = converts ? lengthRatio(item.unit, stockUnit) : null;
-  const asksConv = converts && !fixed;
+  const byWeight = converts && weightPieceRule(item.unit, stockUnit);
+  const needsSaved = converts && needsSavedConversion(item.unit, stockUnit);
+  const saved = needsSaved && Number(item.unit_conversion) > 0 ? Number(item.unit_conversion) : null;
+  // A line QC'd before 23 Dec 2026 that had QC type the conversion itself.
+  const legacyConv = converts && !fixed && !byWeight && item.stock_qty_in == null && item.qc_status != null;
+  const [convInput, setConvInput] = useState('');
+  const [convSaving, setConvSaving] = useState(false);
+  const saveConversion = async () => {
+    const v = Number(convInput);
+    if (!(v > 0)) return alert(`Enter how many ${stockUnit} one ${item.unit} makes`);
+    if (saved && !window.confirm(`Change the conversion for ${item.item_code || item.description} from 1 ${item.unit} = ${saved} ${stockUnit} to ${v} ${stockUnit}? It applies to every QC from now on; stock already received is not changed.`)) return;
+    setConvSaving(true);
+    try { await api.put(`/purchase-orders/${poId}/items/${item.id}/conversion`, { stock_per_unit: v }); setConvInput(''); onDone(); }
+    catch (e) { alert(e.response?.data?.error || 'Failed'); }
+    finally { setConvSaving(false); }
+  };
+  const convSetter = needsSaved ? (
+    <div className={`mt-1.5 text-xs rounded-lg px-2 py-1.5 border ${saved ? 'border-gray-200 bg-gray-50 text-gray-600' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+      {saved
+        ? <>Conversion (saved on the item): <b>1 {item.unit} = {saved} {stockUnit}</b> — converts by itself at QC.</>
+        : <>Bought in {item.unit}, stocked in {stockUnit}: <b>no conversion saved for this item yet</b> — QC is held until owner or accounts set it once.</>}
+      {canSetConversion && (
+        <span className="inline-flex items-center gap-1 ml-2">
+          1 {item.unit} =
+          <input className="input text-xs py-0.5 w-24" type="number" step="any" min="0" value={convInput}
+            onChange={e => setConvInput(e.target.value)} placeholder={saved ? String(saved) : stockUnit} />
+          {stockUnit}
+          <button type="button" className="btn-secondary btn-sm text-xs" disabled={convSaving || !convInput} onClick={saveConversion}>
+            {saved ? 'Change' : 'Save'}
+          </button>
+        </span>
+      )}
+    </div>
+  ) : null;
   const transport = Number(item.receive_transport_cost) || 0;
   const localTransport = Number(item.receive_local_transport_cost) || 0;
   const other = Number(item.receive_other_cost) || 0;
@@ -1493,9 +1529,14 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
   // Into stock in the item's unit: converted when bought in another unit, the
   // same way the server adds it (rounded to 2 places).
   const per10 = Number(item.qc_weight_10) || 0;
-  const stockQtyIn = !converts ? landedQty
-    : fixed ? (landedQty > 0 ? Math.round((landedQty / fixed) * 100) / 100 : 0)
-      : (per10 > 0 && landedQty > 0 ? Math.round((landedQty / (per10 / 10)) * 100) / 100 : 0);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const stockQtyIn = item.stock_qty_in != null ? Number(item.stock_qty_in)   // what QC actually put in
+    : !converts ? landedQty
+      : !(landedQty > 0) ? 0
+        : fixed ? r2(landedQty / fixed)
+          : byWeight ? (weightStockPerPo(item.unit, stockUnit, per10) ? r2(landedQty * weightStockPerPo(item.unit, stockUnit, per10)) : 0)
+            : legacyConv ? (per10 > 0 ? r2(landedQty / (per10 / 10)) : 0)
+              : saved ? r2(landedQty * saved) : 0;
   const landedPerUnit = stockQtyIn > 0
     ? Math.round(((Number(item.rate || 0) * landedQty + transport + localTransport + other) / stockQtyIn) * 100) / 100
     : null;
@@ -1568,7 +1609,7 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
           {item.received_at && <span>Received <b>{fmtDate(item.received_at)}</b></span>}
           {item.qc_at && <span>QC {item.qc_status === 'rejected' ? 'rejected' : 'approved'} <b>{fmtDate(item.qc_at)}</b></span>}
           {item.qc_status !== 'rejected' && (
-            <span>Accepted: <b>{item.qc_received_qty}</b>{converts ? ` ${item.unit}` : ''} · {asksConv ? <>10 {stockUnit} = <b>{item.qc_weight_10}</b> {item.unit} → <b>{stockQtyIn.toLocaleString('en-IN')} {stockUnit}</b> into stock</> : <>Weight of 10: <b>{item.qc_weight_10}</b>{fixed ? <> · <b>{stockQtyIn.toLocaleString('en-IN')} {stockUnit}</b> into stock</> : null}</>}{item.qc_observations ? ` · ${item.qc_observations}` : ''}{item.qc_image_file && <> · <a className="text-brand-600 hover:underline" href={`/uploads/${item.qc_image_file}`} target="_blank" rel="noopener noreferrer">image</a></>}</span>
+            <span>Accepted: <b>{item.qc_received_qty}</b>{converts ? ` ${item.unit}` : ''} · {legacyConv ? <>10 {stockUnit} = <b>{item.qc_weight_10}</b> {item.unit} → <b>{stockQtyIn.toLocaleString('en-IN')} {stockUnit}</b> into stock</> : <>Weight of 10: <b>{item.qc_weight_10}</b>{converts ? <> · <b>{stockQtyIn.toLocaleString('en-IN')} {stockUnit}</b> into stock{item.conversion_note ? ` (${item.conversion_note})` : ''}</> : null}</>}{item.qc_observations ? ` · ${item.qc_observations}` : ''}{item.qc_image_file && <> · <a className="text-brand-600 hover:underline" href={`/uploads/${item.qc_image_file}`} target="_blank" rel="noopener noreferrer">image</a></>}</span>
           )}
           {/* Bought as a set (owner, 10 Oct 2026): the other parts went into stock with it */}
           {item.qc_status !== 'rejected' && (item.set_parts || []).length > 0 && (
@@ -1652,8 +1693,9 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
     setError('');
     if (mode !== 'rejected') {
       if (!image) return setError('Material image is required');
-      if (!(Number(convCount) > 0)) return setError(`Enter how many ${asksConv ? stockUnit : 'pcs'} were weighed`);
-      if (!weight10 || Number(weight10) <= 0) return setError(asksConv ? `Enter what ${convCount || 10} ${stockUnit} come to in ${item.unit}` : `Enter the weight of the ${convCount || 10} pcs`);
+      if (!(Number(convCount) > 0)) return setError('Enter how many pcs were weighed');
+      if (!weight10 || Number(weight10) <= 0) return setError(`Enter the weight of the ${convCount || 10} pcs`);
+      if (needsSaved && !saved) return setError(`No conversion is saved for this item yet (1 ${item.unit} = ? ${stockUnit}). Owner or accounts set it on this line first.`);
       if (!receivedQty || Number(receivedQty) <= 0) return setError('Enter the accepted quantity');
     }
     if (mode !== 'approved') {
@@ -1709,6 +1751,7 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
         </span>
       </div>
       {costLine}
+      {convSetter}
       {/* More arrived than was ordered — it raises the payable, so QC is held
           until the owner decides. */}
       {item.over_qty_pending != null && (
@@ -1785,17 +1828,7 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
                 <p className="text-xs text-gray-400 mt-0.5">Only this quantity is added to inventory.</p>
               </div>
               <div>
-                {asksConv ? (
-                  <>
-                    <label className="label text-xs">Conversion — how many {stockUnit} weighed, and what they come to <span className="text-red-500">*</span></label>
-                    <div className="flex items-center gap-2">
-                      <input className="input text-sm w-24" type="number" step="any" min="0" value={convCount} onChange={e => setConvCount(e.target.value)} />
-                      <span className="text-sm text-gray-600 whitespace-nowrap">{stockUnit} =</span>
-                      <input className="input text-sm flex-1" type="number" step="any" min="0" value={weight10} onChange={e => setWeight10(e.target.value)} placeholder={`${item.unit} for ${convCount || 10} ${stockUnit}`} />
-                      <span className="text-sm text-gray-600">{item.unit}</span>
-                    </div>
-                  </>
-                ) : (
+                {(
                   <>
                     {/* Fewer than 10 may have come in (owner, 7 Oct 2026: "I have
                         received only 5 nos") — weigh what is there and say how many. */}
@@ -1815,8 +1848,13 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
                     actually go into inventory before QC is submitted. */}
                 {(() => {
                   if (!converts) return null;
+                  const acc = Number(receivedQty);
+                  if (needsSaved) {
+                    if (!saved) return <p className="text-[11px] text-red-600 mt-1">Bought in {item.unit}, stocked in {stockUnit}: no conversion is saved for this item yet — owner or accounts set it on this line before QC.</p>;
+                    if (!(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: 1 {item.unit} = {saved} {stockUnit} (saved on the item).</p>;
+                    return <p className="text-[11px] text-teal-700 mt-1">{acc} {item.unit} × {saved} → <b>{(Math.round(acc * saved * 100) / 100).toLocaleString('en-IN')} {stockUnit}</b> into stock (1 {item.unit} = {saved} {stockUnit}, saved on the item)</p>;
+                  }
                   if (fixed) {
-                    const acc = Number(receivedQty);
                     if (!(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: the {item.unit} received convert by themselves (1 {stockUnit} = {Math.round(fixed * 1e6) / 1e6} {item.unit}).</p>;
                     const into = Math.round((acc / fixed) * 100) / 100;
                     return (
@@ -1825,13 +1863,15 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
                       </p>
                     );
                   }
-                  const w = Number(weight10), n = Number(convCount), acc = Number(receivedQty);
-                  if (!(w > 0) || !(n > 0) || !(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: this converts the {item.unit} received. Weigh 10, or as many as came.</p>;
+                  // Weight ↔ pieces: the weight of the pcs weighed is the conversion.
+                  const w = Number(weight10), n = Number(convCount);
+                  if (!(w > 0) || !(n > 0) || !(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: the weight of the pcs weighed converts the {item.unit} received. Weigh 10, or as many as came.</p>;
                   // Same arithmetic as the server: per-10 figure, then 2 places.
-                  const into = Math.round((acc / ((w * 10 / n) / 10)) * 100) / 100;
+                  const per = weightStockPerPo(item.unit, stockUnit, w * 10 / n);
+                  const into = per ? Math.round(acc * per * 100) / 100 : 0;
                   return (
                     <p className="text-[11px] text-teal-700 mt-1">
-                      {acc} {item.unit} ÷ ({w} {item.unit} per {n} {stockUnit}) → <b>{into.toLocaleString('en-IN')} {stockUnit}</b> into stock
+                      {acc} {item.unit} with {n} pcs = {w} kg → <b>{into.toLocaleString('en-IN')} {stockUnit}</b> into stock
                     </p>
                   );
                 })()}

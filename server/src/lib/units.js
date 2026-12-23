@@ -31,6 +31,24 @@ const lengthRatio = (poUnit, stockUnit) => {
   return a && b ? b / a : null;
 };
 
+// Weight on one side, pieces on the other (brazing rings bought in kg, stocked
+// in pcs): the weight of 10 pcs QC enters on every line is the conversion.
+const WEIGHT_IN_KG = { [unitKey('kg')]: 1, [unitKey('g')]: 0.001 };
+const isPieceUnit = (u) => unitKey(u) === unitKey('pcs');
+const weightPieceRule = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit)
+  && ((!!WEIGHT_IN_KG[unitKey(poUnit)] && isPieceUnit(stockUnit)) || (!!WEIGHT_IN_KG[unitKey(stockUnit)] && isPieceUnit(poUnit)));
+// Stock units one PO unit makes, from the weight of 10 pcs in kg.
+const weightStockPerPo = (poUnit, stockUnit, kgPer10) => {
+  const kgPerPc = Number(kgPer10) / 10;
+  if (!(kgPerPc > 0)) return null;
+  const wPo = WEIGHT_IN_KG[unitKey(poUnit)];
+  return wPo ? wPo / kgPerPc : kgPerPc / WEIGHT_IN_KG[unitKey(stockUnit)];
+};
+// Every other pair (kg → ft of tube, set → pcs, pcs → ft) needs the conversion
+// saved once on the item (owner, 23 Dec 2026).
+const needsSavedConversion = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit)
+  && !lengthRatio(poUnit, stockUnit) && !weightPieceRule(poUnit, stockUnit);
+
 // Weighed goods never match the supplier's scale to the gram. On a line bought
 // by weight, a difference within 0.5% of the figure it is checked against is
 // scale noise — no balance line, no over-receipt approval, no short debit note,
@@ -40,4 +58,5 @@ const WEIGHT_TOLERANCE = 0.005;
 const isWeightUnit = (u) => { const k = unitKey(u); return k === unitKey('kg') || k === unitKey('g'); };
 const weighAllowance = (unit, base) => (isWeightUnit(unit) ? Math.abs(Number(base) || 0) * WEIGHT_TOLERANCE : 0);
 
-module.exports = { UNIT_GROUPS, normUnit, unitKey, sameUnit, lengthRatio, LENGTH_MM, WEIGHT_TOLERANCE, isWeightUnit, weighAllowance };
+module.exports = { UNIT_GROUPS, normUnit, unitKey, sameUnit, lengthRatio, LENGTH_MM, weightPieceRule, weightStockPerPo, needsSavedConversion,
+  WEIGHT_TOLERANCE, isWeightUnit, weighAllowance };

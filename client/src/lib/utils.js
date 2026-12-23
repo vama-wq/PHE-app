@@ -396,6 +396,21 @@ export const lengthRatio = (poUnit, stockUnit) => {
   const a = LENGTH_MM[unitKey(poUnit)], b = LENGTH_MM[unitKey(stockUnit)];
   return a && b ? b / a : null;
 };
+// Weight ↔ pieces converts from the weight of 10 pcs QC enters; every other
+// pair needs the conversion saved once on the item (owner, 23 Dec 2026).
+// Mirrors server/src/lib/units.js.
+const WEIGHT_IN_KG = { [unitKey('kg')]: 1, [unitKey('g')]: 0.001 };
+const isPieceUnit = (u) => unitKey(u) === unitKey('pcs');
+export const weightPieceRule = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit)
+  && ((!!WEIGHT_IN_KG[unitKey(poUnit)] && isPieceUnit(stockUnit)) || (!!WEIGHT_IN_KG[unitKey(stockUnit)] && isPieceUnit(poUnit)));
+export const weightStockPerPo = (poUnit, stockUnit, kgPer10) => {
+  const kgPerPc = Number(kgPer10) / 10;
+  if (!(kgPerPc > 0)) return null;
+  const wPo = WEIGHT_IN_KG[unitKey(poUnit)];
+  return wPo ? wPo / kgPerPc : kgPerPc / WEIGHT_IN_KG[unitKey(stockUnit)];
+};
+export const needsSavedConversion = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit)
+  && !lengthRatio(poUnit, stockUnit) && !weightPieceRule(poUnit, stockUnit);
 // Weighed lines: a difference within 0.5% is scale noise (owner, 3 Oct 2026).
 // Mirrors server/src/lib/units.js.
 export const WEIGHT_TOLERANCE = 0.005;

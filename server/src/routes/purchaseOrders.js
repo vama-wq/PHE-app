@@ -5,7 +5,7 @@ const { getDB, logActivity } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
 const { uploadPurchaseQC, uploadPurchaseInvoice, uploadPurchaseReceive, uploadPurchaseItemQC, uploadPurchaseItemQCFields, uploadDebitNote, uploadChatAttachments, parseInvoiceOnly } = require('../middleware/upload');
 const { readInvoice } = require('../lib/invoiceReader');
-const { sameUnit, lengthRatio, weighAllowance } = require('../lib/units');
+const { sameUnit, unitKey, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance } = require('../lib/units');
 const { createNotification } = require('./notifications');
 // Owner actions shared with the WhatsApp reply dispatcher (same code, both paths).
 const poActions = require('../services/actions/purchaseOrders');
@@ -29,15 +29,45 @@ function sendActionError(res, result, oldMessages = {}) {
 // records what 10 of the item's unit come to in the PO's unit ("10 ft = 0.345
 // kg") in the same box that otherwise holds the weight of 10 pcs, and that is
 // exactly what converts one to the other.
-function poToStockUnit(poUnit, stockUnit, per10) {
+//
+// Every such line converts by itself (owner, 23 Dec 2026: "make that happen
+// for any that happens to have different po unit and different inventory
+// storing unit"), and the box is always just the weight of 10 pcs:
+//   same unit           → as it is;
+//   lengths (m, ft, in, mm) → their fixed factor (1 ft = 0.3048 m);
+//   weight ↔ pieces     → the weight of 10 pcs QC enters (10 pcs = 2.044 kg);
+//   anything else       → the conversion saved once on the item for that unit
+//                         ("1 kg = 25 ft", "1 set = 1 pc"), set by owner/accounts.
+// Returns { same: true }, { same: false, stockPerPo, how, note } (stock units
+// one PO unit makes), or { missing: 'weight' | 'saved' }.
+const round6 = (v) => Math.round(v * 1e6) / 1e6;
+async function resolveConversion(db, poUnit, stockUnit, itemId, kgPer10) {
   if (sameUnit(poUnit, stockUnit)) return { same: true };
-  // Lengths (metres ↔ feet …) convert by their fixed factor; the box then keeps
-  // its ordinary meaning, the weight of 10 pcs (owner, 23 Dec 2026).
-  const fixed = lengthRatio(poUnit, stockUnit);
-  if (fixed) return { same: false, fixed: true, perStockUnit: fixed };
-  const p10 = Number(per10);
-  if (!(p10 > 0)) return null;                     // different units, nothing to convert with
-  return { same: false, perStockUnit: p10 / 10 };  // PO units in ONE stock unit
+  const len = lengthRatio(poUnit, stockUnit);   // PO units in one stock unit
+  if (len) return { same: false, how: 'length', stockPerPo: 1 / len, note: `1 ${stockUnit} = ${round6(len)} ${poUnit}` };
+  if (weightPieceRule(poUnit, stockUnit)) {
+    const per = weightStockPerPo(poUnit, stockUnit, kgPer10);
+    if (!per) return { missing: 'weight' };
+    return { same: false, how: 'weight', stockPerPo: per, note: `10 pcs weigh ${round6(Number(kgPer10))} kg` };
+  }
+  const saved = itemId ? await db.get('SELECT stock_per_unit FROM inventory_unit_conversions WHERE item_id=$1 AND unit_key=$2', [itemId, unitKey(poUnit)]) : null;
+  if (saved && Number(saved.stock_per_unit) > 0) {
+    return { same: false, how: 'saved', stockPerPo: Number(saved.stock_per_unit), note: `1 ${poUnit} = ${round6(Number(saved.stock_per_unit))} ${stockUnit}, saved on the item` };
+  }
+  return { missing: 'saved' };
+}
+
+// The saved conversions for a list of PO lines, keyed by line id.
+async function savedConversionsFor(db, lines) {
+  const ids = [...new Set(lines.map(l => l.inventory_item_id).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const rows = await db.all('SELECT item_id, unit_key, stock_per_unit FROM inventory_unit_conversions WHERE item_id = ANY($1)', [ids]);
+  const out = new Map();
+  for (const l of lines) {
+    const r = rows.find(x => x.item_id === l.inventory_item_id && x.unit_key === unitKey(l.unit));
+    if (r) out.set(l.id, Number(r.stock_per_unit));
+  }
+  return out;
 }
 
 async function receiveItemStock(db, po, item, userId, qty) {
@@ -67,20 +97,18 @@ async function receiveItemStock(db, po, item, userId, qty) {
   // Bought in another unit? Convert here, so stock and the BOM both speak in
   // the item's unit while the PO and the supplier's bill stay in theirs.
   const invRow = await db.get('SELECT unit FROM inventory_items WHERE id=$1', [item.inventory_item_id]);
-  const conv = poToStockUnit(item.unit, invRow?.unit, item.qc_weight_10);
-  // Different units but no conversion recorded: adding the PO figure as stock
-  // would be badly wrong (61.5 kg becoming "61.5 ft"). Refuse rather than
-  // corrupt the stock — QC refuses to save without the figure anyway.
-  if (!conv) {
-    console.error(`[receiveItemStock] ${po.po_number} "${item.description}": bought in ${item.unit}, stocked in ${invRow?.unit}, but no conversion — stock NOT added`);
+  const conv = await resolveConversion(db, item.unit, invRow?.unit, item.inventory_item_id, item.qc_weight_10);
+  // Different units but no conversion: adding the PO figure as stock would be
+  // badly wrong (61.5 kg becoming "61.5 ft"). Refuse rather than corrupt the
+  // stock — QC refuses to save without it anyway.
+  if (conv.missing) {
+    console.error(`[receiveItemStock] ${po.po_number} "${item.description}": bought in ${item.unit}, stocked in ${invRow?.unit}, but no conversion (${conv.missing}) — stock NOT added`);
     return;
   }
   let stockQty = q, convNote = '';
   if (!conv.same) {
-    stockQty = Math.round((q / conv.perStockUnit) * 100) / 100;   // PO qty ÷ PO-units-per-stock-unit
-    convNote = conv.fixed
-      ? ` — ${q} ${item.unit} = ${stockQty} ${invRow.unit} (1 ${invRow.unit} = ${Math.round(conv.perStockUnit * 1e6) / 1e6} ${item.unit})`
-      : ` — ${q} ${item.unit} @ 10 ${invRow.unit} = ${item.qc_weight_10} ${item.unit} → ${stockQty} ${invRow.unit}`;
+    stockQty = Math.round(q * conv.stockPerPo * 100) / 100;
+    convNote = ` — ${q} ${item.unit} → ${stockQty} ${invRow.unit} (${conv.note})`;
   }
   if (!(stockQty > 0)) return;
 
@@ -103,6 +131,8 @@ async function receiveItemStock(db, po, item, userId, qty) {
   await db.run('UPDATE inventory_items SET current_stock=$1, unit_cost=$2 WHERE id=$3',
     [newStock, Math.round(avgCost * 100) / 100, item.inventory_item_id]);
   const landedNote = ` @ landed ₹${landedUnitCost}/${conv.same ? 'u' : invRow.unit}`;
+  // What went into stock, on the PO line itself.
+  if (item.id) await db.run('UPDATE purchase_order_items SET stock_qty_in=$1, conversion_note=$2 WHERE id=$3', [stockQty, conv.same ? null : conv.note, item.id]);
   await db.run(
     `INSERT INTO inventory_transactions (item_id, transaction_type, quantity, balance_after, po_number, supplier_name, notes, created_by)
      VALUES ($1,'purchase_in',$2,$3,$4,$5,$6,$7)`,
@@ -523,9 +553,10 @@ router.get('/:id', authenticate, async (req, res) => {
        WHERE poi.po_id = $1 ORDER BY poi.id`,
       [req.params.id]
     );
-    { const ids = (await db.all('SELECT id, inventory_item_id FROM purchase_order_items WHERE po_id=$1', [req.params.id]));
+    { const ids = (await db.all('SELECT id, inventory_item_id, unit FROM purchase_order_items WHERE po_id=$1', [req.params.id]));
       const sp = await setPartsFor(db, ids.map(i => i.inventory_item_id));
-      for (const i of items) i.set_parts = sp.get(ids.find(x => x.id === i.id)?.inventory_item_id) || []; }
+      const cv = await savedConversionsFor(db, ids);
+      for (const i of items) { i.set_parts = sp.get(ids.find(x => x.id === i.id)?.inventory_item_id) || []; i.unit_conversion = cv.get(i.id) ?? null; } }
     return res.json({ ...po, qc_limited: true, items });
   }
 
@@ -552,6 +583,8 @@ router.get('/:id', authenticate, async (req, res) => {
   );
   // Items bought as a set: the other parts QC puts into stock with them.
   { const sp = await setPartsFor(db, items.map(i => i.inventory_item_id)); for (const i of items) i.set_parts = sp.get(i.inventory_item_id) || []; }
+  // The conversion saved on the item for the unit each line is bought in.
+  { const cv = await savedConversionsFor(db, items); for (const i of items) i.unit_conversion = cv.get(i.id) ?? null; }
 
   const materialQc = await db.get(
     `SELECT pmq.*, u.name as created_by_name
@@ -1120,7 +1153,7 @@ router.put('/:id/items/:itemId/unit', authenticate, authorize('owner', 'admin', 
       } catch (e) { console.error('unit-rate notify failed:', e.message); }
     }
     const stockNote = item.stock_unit && !sameUnit(unit, item.stock_unit)
-      ? ` Stock still comes in in ${item.stock_unit}; QC will enter what 10 ${item.stock_unit} come to in ${unit}.` : '';
+      ? ` Stock still comes in in ${item.stock_unit}, converted at QC${needsSavedConversion(unit, item.stock_unit) ? ` by the conversion saved on the item (1 ${unit} = ? ${item.stock_unit} — owner or accounts set it once)` : ''}.` : '';
     await db.run('INSERT INTO purchase_order_messages (po_id, user_id, message) VALUES ($1,$2,$3)',
       [po.id, req.user.id, `Unit of "${item.description}" changed: ${item.qty} ${item.unit || ''} @ ₹${item.rate} → ${qty} ${unit} @ ₹${rate}.${stockNote}`]);
     await logActivity(null, null, 'purchase_unit_changed',
@@ -1129,6 +1162,40 @@ router.put('/:id/items/:itemId/unit', authenticate, authorize('owner', 'admin', 
   } catch (e) {
     console.error('po unit change error:', e);
     res.status(500).json({ error: 'Failed to change the unit' });
+  }
+});
+
+// Save the conversion for a line bought in a unit with no fixed factor (owner,
+// 23 Dec 2026): "1 kg = 25 ft" on copper tube, "1 set = 1 pc" on a pin set.
+// It is saved on the ITEM for that unit, so every later PO line in the same
+// unit converts by itself at QC. Stock already received is not touched.
+router.put('/:id/items/:itemId/conversion', authenticate, authorize('owner', 'admin', 'accounts'), async (req, res) => {
+  try {
+    const db = getDB();
+    const v = Number(req.body.stock_per_unit);
+    const item = await db.get(
+      `SELECT poi.*, ii.unit AS stock_unit, ii.item_code FROM purchase_order_items poi
+         JOIN inventory_items ii ON ii.id = poi.inventory_item_id
+        WHERE poi.id=$1 AND poi.po_id=$2`, [req.params.itemId, req.params.id]);
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    if (!needsSavedConversion(item.unit, item.stock_unit)) {
+      return res.status(400).json({ error: `${item.unit || 'This unit'} to ${item.stock_unit} converts by itself — nothing to save` });
+    }
+    if (!(v > 0) || v > 1e6) return res.status(400).json({ error: `Enter how many ${item.stock_unit} one ${item.unit} makes` });
+    const before = await db.get('SELECT stock_per_unit FROM inventory_unit_conversions WHERE item_id=$1 AND unit_key=$2', [item.inventory_item_id, unitKey(item.unit)]);
+    await db.run(
+      `INSERT INTO inventory_unit_conversions (item_id, unit_key, unit_label, stock_per_unit, updated_by, updated_at)
+       VALUES ($1,$2,$3,$4,$5,NOW())
+       ON CONFLICT (item_id, unit_key) DO UPDATE SET stock_per_unit=EXCLUDED.stock_per_unit, unit_label=EXCLUDED.unit_label,
+         updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
+      [item.inventory_item_id, unitKey(item.unit), String(item.unit).trim(), v, req.user.id]);
+    const text = `Conversion for ${item.item_code}: 1 ${item.unit} = ${v} ${item.stock_unit}${before ? ` (was ${Number(before.stock_per_unit)})` : ''} — saved on the item; every PO line in ${item.unit} converts by it at QC`;
+    await db.run('INSERT INTO purchase_order_messages (po_id, user_id, message) VALUES ($1,$2,$3)', [item.po_id, req.user.id, text]);
+    await logActivity(null, null, 'unit_conversion_saved', text, req.user.id);
+    res.json({ message: 'Conversion saved', stock_per_unit: v });
+  } catch (e) {
+    console.error('save conversion error:', e);
+    res.status(500).json({ error: 'Failed to save the conversion' });
   }
 });
 
@@ -1546,14 +1613,19 @@ router.post('/:id/items/:itemId/qc', authenticate, authorize('design', 'owner', 
 
     const stockUnit = item.inventory_item_id
       ? (await db.get('SELECT unit FROM inventory_items WHERE id=$1', [item.inventory_item_id]))?.unit : null;
-    // Lengths convert by their fixed factor, so the box is the weight of 10 pcs as usual.
-    const converts = !sameUnit(item.unit, stockUnit) && !lengthRatio(item.unit, stockUnit);
+    // Bought in another unit: it converts by itself (owner, 23 Dec 2026) —
+    // the box is always the weight of 10 pcs; only an item with no conversion
+    // saved for this unit is held until owner / accounts set one.
     if (result !== 'rejected') {
       if (!materialImage) return res.status(400).json({ error: 'A material image is required to approve material' });
-      if (!weight_10 || Number(weight_10) <= 0) return res.status(400).json({ error: converts
-        ? `This line is bought in ${item.unit} but stocked in ${stockUnit}: enter how many ${item.unit} 10 ${stockUnit} come to`
-        : 'Weight of 10 pcs is required to approve material' });
+      if (!weight_10 || Number(weight_10) <= 0) return res.status(400).json({ error: 'Weight of 10 pcs is required to approve material' });
       if (!(acceptedQty > 0)) return res.status(400).json({ error: 'Enter the accepted quantity' });
+      if (item.inventory_item_id && !po.no_stock) {
+        const conv = await resolveConversion(db, item.unit, stockUnit, item.inventory_item_id, Number(weight_10));
+        if (conv.missing === 'saved') {
+          return res.status(400).json({ error: `"${item.description}" is bought in ${item.unit} but stocked in ${stockUnit}, and no conversion is saved for it yet. Owner or accounts: set 1 ${item.unit} = ? ${stockUnit} on this line first.` });
+        }
+      }
     }
     if (result !== 'approved') {
       if (!rejection_reason?.trim()) return res.status(400).json({ error: 'A rejection reason is required' });
@@ -1776,7 +1848,7 @@ router.put('/:id/items/:itemId/qc-send-back', authenticate, authorize('owner'), 
       }
       dropped = (await tx.run("DELETE FROM purchase_debit_notes WHERE po_item_id=$1 AND status='pending'", [item.id])).rowCount || 0;
       await tx.run(
-        `UPDATE purchase_order_items SET qc_status=NULL, qc_weight_10=NULL, qc_received_qty=NULL, qc_rejected_qty=NULL,
+        `UPDATE purchase_order_items SET qc_status=NULL, qc_weight_10=NULL, qc_received_qty=NULL, qc_rejected_qty=NULL, stock_qty_in=NULL, conversion_note=NULL,
            qc_image_file=NULL, qc_image_name=NULL, qc_observations=NULL, qc_rejection_reason=NULL, qc_by=NULL, qc_at=NULL
          WHERE id=$1`, [item.id]);
       // A PO that had closed (received / material rejected) waits for QC again.
