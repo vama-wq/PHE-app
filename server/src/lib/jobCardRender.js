@@ -95,10 +95,13 @@ function specRows(c, head) {
       `${box(esc(c.tubeMaterialLabel), 'key')} &nbsp; ${box(c.tubeDiameterMm, 'dia')} mm`,
       c.tubeMaterialLabelGu],
     // Which lengths, and how many of each, go into one heater — the key to
-    // the A / B lines below. Nothing is measured against it.
+    // the A / B lines below. Nothing is measured against it. Printed WITH the
+    // 0.7" allowance, the length every other card goes by (owner, 23 Dec
+    // 2026: "just add the allowance as we use to for other job card"); the
+    // drawing's own length is in the note.
     ...(G ? [[['એલિમેન્ટની લંબાઈ × સંખ્યા', 'Element Lengths × Qty', 'एलिमेंट की लंबाई × संख्या'],
-      G.map(g => `<span class="tag">${esc(g.label)}</span> ${box(`${n(g.drawingTotalLengthIn)}"`, 'key')} × ${box(g.count, 'key')}`).join(' &nbsp;&nbsp; '),
-      `on the drawing · ${c.elements} elements in one heater`, false, null, true]] : []),
+      G.map(g => `<span class="tag">${esc(g.label)}</span> ${box(`${n(g.totalLengthIn != null ? g.totalLengthIn : Number(g.drawingTotalLengthIn) + E.TOTAL_LENGTH_ALLOWANCE_IN)}"`, 'key')} × ${box(g.count, 'key')}`).join(' &nbsp;&nbsp; '),
+      `with the ${E.TOTAL_LENGTH_ALLOWANCE_IN}" allowance (drawing ${G.map(g => `${g.label} ${n(g.drawingTotalLengthIn)}"`).join(', ')}) · ${c.elements} elements in one heater`, false, null, true]] : []),
     // Four cells, in the card's own order and with no units printed — exactly
     // as C19 / E19 / F19 / G19 sit on the sheet the floor already reads. The
     // third figure is the total in INCHES sitting between two millimetre
