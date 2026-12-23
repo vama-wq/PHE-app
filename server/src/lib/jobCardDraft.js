@@ -121,6 +121,26 @@ async function buildDraft(db, orderItemId, answers = {}) {
   const missing = missingAnswers(answers);
   if (missing.length) return { ok: false, error: `Still needed: ${missing.join(', ')}.`, questions: QUESTIONS };
 
+  // Every 3in1 (owner, 23 Dec 2026): two elements at the length off the
+  // drawing and the third always 1" shorter, until the planner chooses
+  // "Different lengths" and gives the lengths herself. The hand-set cold zone
+  // and pins, if any, apply to both lengths.
+  const gaveLengths = answers.element_lengths != null && String(answers.element_lengths).trim() !== '' && String(answers.element_lengths) !== '[]';
+  let threeInOneDefault = false;
+  if (!gaveLengths) {
+    const named = E.perElementWattage(item.wattage, `${item.drawing_number || ''} ${item.product_code || ''}`, answers.elements_per_assembly);
+    const L = Number(answers.drawing_total_length_in);
+    if (named.elements === 3 && L > 0) {
+      const shorter = Math.round((L - E.THREE_IN_ONE_SHORTER_IN) * 10000) / 10000;
+      if (!(shorter > 0)) return { ok: false, error: `The third element of a 3in1 is ${E.THREE_IN_ONE_SHORTER_IN}" shorter than ${L}" — that leaves nothing. Use "Different lengths".` };
+      const ov = { cold_zone_big_in: answers.cold_zone_big_in, cold_zone_small_in: answers.cold_zone_small_in,
+        terminal_pin_big_in: answers.terminal_pin_big_in, terminal_pin_small_in: answers.terminal_pin_small_in };
+      try { lengths = E.normaliseElementLengths([{ length_in: L, count: 2, ...ov }, { length_in: shorter, count: 1, ...ov }]); }
+      catch (e) { return { ok: false, error: e.message }; }
+      threeInOneDefault = true;
+    }
+  }
+
   // The terminal pin group the card's pins come from (owner, 26 Oct 2026):
   // Regular unless the planner chooses another. Frozen on the card when made.
   const groupGiven = answers.terminal_group != null && String(answers.terminal_group).trim() !== '';
@@ -270,10 +290,11 @@ async function buildDraft(db, orderItemId, answers = {}) {
       : `${c.gauge} SWG at ${pct(c.wireDrawPct)} wire draw, ${c.gaugeResolution === 'unique' ? 'the only gauge that fits' : c.gaugeResolution === 'common' ? 'one wire for every length' : 'the best stocked of several'}; ${c.spoolOptions.length} spool(s) of it fit the spring window`;
   const provenance = [
     ['From the order', 'Order no, client code, order date, product code, drawing no, punching, quantity, tube material, plating, remark'],
-    ['Asked when making the card', lengthGroups
+    ['Asked when making the card', lengthGroups && !threeInOneDefault
       ? 'ASMBLY, fixture type, dispatch date, each element length off the drawing and how many of it'
       : 'ASMBLY, fixture type, dispatch date, total length off the drawing'],
-    ...(lengthGroups ? [['Element lengths', `${lengthGroups.map(g => `${g.label} ${g.drawingTotalLengthIn}" × ${g.count}`).join(', ')} — ${card.elements} elements, ${round(card.wattage, 2)} W each`]] : []),
+    ...(lengthGroups ? [['Element lengths', `${lengthGroups.map(g => `${g.label} ${g.drawingTotalLengthIn}" × ${g.count}`).join(', ')} — ${card.elements} elements, ${round(card.wattage, 2)} W each`
+      + (threeInOneDefault ? ` (3in1: two at the drawing length, the third ${E.THREE_IN_ONE_SHORTER_IN}" shorter — the standing rule; choose "Different lengths" to set them yourself)` : '')]] : []),
     ['Total length', perLength(g => `${g.drawingTotalLengthIn}" on the drawing + ${E.TOTAL_LENGTH_ALLOWANCE_IN}" allowance = ${g.totalLengthIn}"`)],
     ['Tube draw', perLength(g => `${pct(g.tubeDrawPct)} — ${dia} mm ${tubeName} at `
       // 8 mm Incoloy goes by the drawing length (owner, 26 Oct 2026), so say that one.

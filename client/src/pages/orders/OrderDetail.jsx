@@ -2368,14 +2368,19 @@ function UploadJobCardModal({ orderId, drawingBypassed = false, defaultDispatchD
                   <label className="label">Total length on the drawing <span className="text-red-500">*</span></label>
                   <input className="input" type="number" step="0.01" placeholder="inches, e.g. 34"
                     value={gen.drawing_total_length_in} onChange={setGenF('drawing_total_length_in')} />
-                  <p className="text-[11px] text-gray-400 mt-0.5">The card adds the 0.7&quot; allowance itself.</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">
+                    {inN === 3 && parseFloat(gen.drawing_total_length_in) > 1
+                      ? <>2 elements at {gen.drawing_total_length_in}&quot;, the 3rd at {Math.round((parseFloat(gen.drawing_total_length_in) - 1) * 10000) / 10000}&quot; (1&quot; shorter). </>
+                      : inN === 3 ? <>2 elements at this length, the 3rd 1&quot; shorter. </> : null}
+                    The card adds the 0.7&quot; allowance itself.
+                  </p>
                 </div>
               )}
               {/* A 2in1 / 3in1 can carry elements of different lengths. */}
               {inN > 1 && (
                 <div className="col-span-2">
                   <div className="flex rounded-lg border border-gray-200 overflow-hidden text-xs">
-                    {[[false, `All ${inN} elements the same length`], [true, 'Different lengths']].map(([m, label]) => (
+                    {[[false, inN === 3 ? '2 at the drawing length, 1 at 1" shorter' : `All ${inN} elements the same length`], [true, 'Different lengths']].map(([m, label]) => (
                       <button key={String(m)} type="button" onClick={() => { setMixed(m); setPreview(null); setError(''); }}
                         className={`flex-1 px-3 py-1.5 ${mixed === m ? 'bg-cyan-50 text-cyan-800 font-medium' : 'bg-white text-gray-500 hover:bg-gray-50'}`}>
                         {label}

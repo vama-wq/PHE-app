@@ -145,6 +145,9 @@ const TIE_BREAK = 'most-spools';
 
 // Policy Step 5: the job-card length is always the drawing length plus this.
 const TOTAL_LENGTH_ALLOWANCE_IN = 0.7;
+// A 3in1's third element is this much shorter on the drawing than the other
+// two, unless the planner gives the lengths herself (owner, 23 Dec 2026).
+const THREE_IN_ONE_SHORTER_IN = 1;
 
 // Row 19 of the card prints three lengths in mm, right to left: the total, then
 // a step down, then 5 less again. The first step depends on the tube: 10 mm on
@@ -864,7 +867,7 @@ module.exports = {
   buildJobCard, buildMultiLengthCard, normaliseElementLengths, commonWire, LENGTH_LABELS, chooseWire, springLengthIn,
   materialClass, tubeGrade, tubeDrawPct, tubeDrawByDrawing, wireDrawPct, standardColdZone, perElementWattage, terminalPin, pinFor,
   tubeDrawOverrideForOrder, TUBE_DRAW_ORDER_OVERRIDE,
-  TUBE_DRAW, WIRE_DRAW, SPRING_DIVISORS, TOTAL_LENGTH_ALLOWANCE_IN, ROW19_STEP_DOWN_MM, TIE_BREAK,
+  TUBE_DRAW, WIRE_DRAW, SPRING_DIVISORS, TOTAL_LENGTH_ALLOWANCE_IN, THREE_IN_ONE_SHORTER_IN, ROW19_STEP_DOWN_MM, TIE_BREAK,
   WIRE_TABLES, SUPPORTED_DIAMETERS, PIN_DIVISOR, STUD, COLD_ZONE_STANDARD,
   DOUBLE_COIL_THIN_SPOOLS, DOUBLE_COIL_WIDE_DIVISOR,
 };
