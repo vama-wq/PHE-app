@@ -808,7 +808,11 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
     tubeRoles = ['nipple', ...Array(w).fill('nipwasher'), ...(ls.nipnut > 0 ? ['nipnut'] : [])];
   }
   // ── Brackets on a finned U (F3): the list's, else her fitting set's (the Ø's usual one) ──
-  const brk = fins.finned ? R.bracketsFor({ rem, ls, diaMm: d, set }) : null;
+  // A Finished Goods U with brackets and no fins (owner, 24 Dec 2026: "there are
+  // brackets in the heaters they are not there in the drawing"): drawn where her
+  // clamp drawings put them (R.PLAIN_BRACKET_*).
+  const brk = fins.finned ? R.bracketsFor({ rem, ls, diaMm: d, set })
+    : fg ? (() => { const b = R.bracketsFor({ rem, ls, diaMm: d, set }); return b ? { ...b, plain: true } : null; })() : null;
   // `order` is the set's fitting order (what she confirms once per set);
   // `stack` is this sheet's, with each nut named as the line drawn there.
   const stack = [...(R.FITTING_ORDER[set] || [])];
@@ -906,6 +910,26 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
     if (brkFig) p.figures.brackets = brkFig;
     finSheet = { fins: fins.code ? finFig : null, brackets: brkFig, odSource: finSize?.source || null, totalLengthMm: card.totalLengthMm };
   }
+  // ── A plain Finished Goods U with brackets: as her clamp drawings (24 Dec 2026) ──
+  if (!fins.finned && brk) {
+    const brkSize = brk.code ? ps.sizes[brk.code] || null : null;
+    const ansB = num('bracket_from_bend_mm'), ansE = num('bracket_from_end_mm');
+    const fromBend = ansB != null ? ansB : R.PLAIN_BRACKET_FROM_BEND_MM, fromEnd = ansE != null ? ansE : R.PLAIN_BRACKET_FROM_END_MM;
+    if (!(fromBend > 0) || !(fromEnd > 0)) p.blocks.push('a bracket position must be more than 0 mm');
+    else if (fromBend + fromEnd + 20 > geo.straight + geo.cc) p.blocks.push(`the brackets (${R.trimNum(fromBend)} mm from the bend, ${R.trimNum(fromEnd)} mm from the tube end) do not fit on this U`);
+    if (!brk.onList) p.flags.push(`the list has no bracket line — the sheet draws ${brk.code}, the usual one on Ø${d}; design to add it to the list`);
+    if (brk.onList && brk.perHeater !== R.BRACKETS_PER_HEATER) p.flags.push(`the list has ${R.trimNum(brk.perHeater)} brackets per heater; the sheet draws ${R.BRACKETS_PER_HEATER} — one at the bend end, one at the terminal end, as your clamp drawings`);
+    const bf = R.bracketFitChecks({ code: brk.code, size: brkSize, diaMm: d, cc: geo.cc }); p.blocks.push(...bf.blocks); p.flags.push(...bf.flags);
+    const src = (a) => (a != null ? 'your answer' : `${R.PLAIN_BRACKET_RULED} (12U and 15U clamp sheets)`);
+    q({ key: 'bracket_from_bend_mm', type: 'number', label: 'Bracket from the outer end of the U (mm)', value: R.trimNum(fromBend), source: src(ansB) });
+    q({ key: 'bracket_from_end_mm', type: 'number', label: 'Bracket from the tube end (mm)', value: R.trimNum(fromEnd), source: src(ansE) });
+    const brkFig = {
+      code: brk.code, onList: brk.onList, perHeater: brk.perHeater, fromBendMm: fromBend, fromEndMm: fromEnd, plain: true,
+      size: brkSize ? { lenMm: brkSize.footLenMm ?? null, hMm: brkSize.hMm ?? null, wMm: brkSize.wMm ?? null, thkMm: brkSize.thkMm ?? null, slotWMm: brkSize.slotWMm ?? null, lipMm: brkSize.lipMm ?? null } : null,
+    };
+    p.figures.brackets = brkFig;
+    finSheet = { fins: null, brackets: brkFig, odSource: null, totalLengthMm: card.totalLengthMm };
+  }
 
   // ── The sheet ──
   const shape = { uLabel, uLengthIn: uIn, uLengthMm: TL.drawnULengthMm, nominalULengthMm: TL.nominalULengthMm, outsideWidthMm: W, insideMm: madeInside,
@@ -994,7 +1018,7 @@ function buildSheetSpec(c, { production, confirmed }) {
     finNotes.push(`Fin winding: ${fin.onBend ? 'before bending (they go round the bend)' : 'on the straight legs'}${production ? '' : ' — the stage is TO CONFIRM by Ms. Vama'}; St 29 only takes the stock.`);
   }
   if (brk) {
-    const bw = R.bracketWords({ brk, fin, production });
+    const bw = R.bracketWords({ brk, fin, production, ...(fg ? { stage: 'FG stage 1 (Nut Washer)' } : {}) });
     finRows.push(['Brackets', bw.row]);
     finNotes.push(bw.note);
   }
@@ -1100,7 +1124,7 @@ function buildSheetSpec(c, { production, confirmed }) {
     `The order as typed: ${order.order_code} · ${order.customer_code || ''} · ${item.drawing_number} · ${q0} Nos · ${card.statedWattage} W ${card.voltage} V · ${item.tube_material} · remark "${p.order.remark}" · ${item.plating_instructions || '—'}.`,
     `Fixtures: line${fixParts.length > 1 ? 's' : ''} ${nos(fixParts)} ${fixParts.length > 1 ? 'are' : 'is'} the item's list in the app, unchanged, fitted at FG stage 1 (Nut Washer). Line${onHeater.length > 1 ? 's' : ''} ${nos(onHeater)} ${onHeater.length > 1 ? 'are' : 'is'} already on the heater from the store${storeParts.length && store?.from ? ` (${storeParts.map(x => x.code).join(', ')} as the list of ${store.from.order}, card ${store.from.cardNo}, the oldest batch this order takes)` : ''}.`,
     `${fitOrder.length ? `Terminal end, from the tube: ${fitOrder.join(', ')}.` : 'Terminal end: as Detail D.'}${confirmed ? (p.fitting.ruled ? ' (Ms. Vama, 14 Nov 2026.)' : ' (confirmed by Ms. Vama.)') : ' Fitting order TO CONFIRM by Ms. Vama.'}${brassByAnswer ? ` ${p.fitting.nuts.every(c => /^NUT-BR-/i.test(c)) ? 'Brass nuts' : 'Brass nut'} as the item's list — Ms. Vama's answer on this sheet.` : ''}`,
-    ...(brk ? [R.bracketWords({ brk, fin, production }).note] : []),
+    ...(brk ? [R.bracketWords({ brk, fin, production, stage: 'FG stage 1 (Nut Washer)' }).note] : []),
     `Final checks on EVERY heater, written on the Inventory Job Card — FG stage 2: HV ${ck.hvVolts} V AC for ${ck.hvSeconds / 60} minute, terminals to sheath, no breakdown; light check; resistance ${lo} – ${hi} Ω. FG stage 3: megger at least ${ck.meggerMinMohm} MΩ at ${ck.meggerVoltsDc} V DC, terminals to sheath. A heater outside any limit is not dispatched.`,
     ...sizeNote,
     ...instrNotes,

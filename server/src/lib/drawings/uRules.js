@@ -703,6 +703,14 @@ const FIN_PITCH_MM = 3;
 const FIN_PITCH_SOURCE = 'about 3 mm off your fin drawing (not dimensioned)';
 const BRACKET_AT_MM = 38.1;          // 1.5" from each end (F3)
 const BRACKETS_PER_HEATER = 2;
+// A plain U (no fins) with brackets (owner, 24 Dec 2026: "As my clamp drawings"):
+// measured off her SolidWorks clamp sheets — 12U-500W (ORD-154-26) upright
+// 51.7 from the outer end of the U / 26.5 from the tube end, 15U-650W
+// (ORD-147-26) ≈ 50 / 23 — the bend inside the bend-end bracket's foot, both
+// feet pointing away from the heater's middle.
+const PLAIN_BRACKET_FROM_BEND_MM = 50;
+const PLAIN_BRACKET_FROM_END_MM = 25;
+const PLAIN_BRACKET_RULED = 'Ms. Vama, 24 Dec 2026: as her clamp drawings';
 const FIN_CLEAR_MM = 2;              // F6: under this between the two legs' fins is flagged
 const FIN_RULED = 'Ms. Vama, 16 Nov 2026';
 // The usual bracket on each tube when the remark asks for one the list lacks.
@@ -779,17 +787,21 @@ function bracketFitChecks({ code, size, diaMm, cc }) {
 // sheet draws no fins: no fin words. Its foot is drawn pointing away from the
 // heater's middle, as on her NTS / SPL models (16 Nov 2026), TO CONFIRM on the
 // preview. → { row: [2 lines], note }.
-function bracketWords({ brk, fin = null, production = false }) {
+function bracketWords({ brk, fin = null, production = false, stage = 'St 26' }) {
   const tn = (v) => (v == null ? '—' : trimNum(v));
   const bs = brk.size;
+  // A plain U's brackets (no fins on the heater at all): her clamp drawings.
+  const plain = !fin && !!brk.plain;
   const gapAt = !!(fin && fin.bracketGapMm);
   const bendEnd = `${tn(brk.fromBendMm)} from the outer end of the U`;
   const row = [`${tn(brk.perHeater)} × ${brk.code || '—'}${brk.onList ? '' : ' (not on the list)'}`,
     !fin ? `${bendEnd} · ${tn(brk.fromEndMm)} from the tube end`
       : `${bendEnd} (${gapAt ? 'gap in the fins' : 'fins end past it'}) · ${tn(brk.fromEndMm)} from the tube end (fins stop)`];
-  const foot = `their ${tn(bs?.lenMm ?? 75.2)} foot is under the heater, pointing away from its middle ${production ? '(as fitted)' : 'as on your NTS and SPL drawings — TO CONFIRM by Ms. Vama'}`;
-  const note = `Brackets: ${tn(brk.perHeater)} per heater (${brk.code || '—'}${bs && bs.hMm ? `, ${tn(bs.hMm)} high × ${tn(bs.wMm)} wide, ${tn(bs.thkMm)} sheet` : ''}), clamped in their slots at St 26 — `
-    + (!fin ? `one ${tn(brk.fromBendMm)} mm from the outer end of the U, one ${tn(brk.fromEndMm)} mm from the tube end (${FIN_RULED}: "1.5" from both ends"); ${foot}.`
+  const foot = plain
+    ? `their ${tn(bs?.lenMm ?? 75.2)} foot is under the heater, pointing away from its middle — at the bend end it reaches past the U`
+    : `their ${tn(bs?.lenMm ?? 75.2)} foot is under the heater, pointing away from its middle ${production ? '(as fitted)' : 'as on your NTS and SPL drawings — TO CONFIRM by Ms. Vama'}`;
+  const note = `Brackets: ${tn(brk.perHeater)} per heater (${brk.code || '—'}${bs && bs.hMm ? `, ${tn(bs.hMm)} high × ${tn(bs.wMm)} wide, ${tn(bs.thkMm)} sheet` : ''}), clamped in their slots at ${stage} — `
+    + (!fin ? `one ${tn(brk.fromBendMm)} mm from the outer end of the U, one ${tn(brk.fromEndMm)} mm from the tube end (${plain ? PLAIN_BRACKET_RULED : `${FIN_RULED}: "1.5" from both ends"`}); ${foot}.`
       : (gapAt
         ? `one ${tn(brk.fromBendMm)} mm from the outer end of the U with a gap of ${tn(fin.bracketGapMm)} mm in the fins at it (its sheet, its lip and a pitch each side; fins on both sides${fin.onBend ? ' and round the bend' : ''}); `
         : `one ${tn(brk.fromBendMm)} mm from the outer end of the U, where the fins end: each leg is bare from the outer end of the U to ${tn(fin.bareToMm)} mm in (the bend, the bracket's sheet and lip, and a pitch), the fins starting past the bracket; `)
@@ -1058,6 +1070,7 @@ module.exports = {
   fixtureText, asmblyDefault, isIsoDate, weekday, dispatchDefault, totalLength, coldZoneDefault, pinDefault,
   shapeChecks, MAX_SURFACE_LOAD_SEEN_W_CM2, filteredForResend, partSizeOf, partsForOtherTube, CLOSED, statusClass,
   FIN_STOP_MM, FIN_PITCH_MM, FIN_PITCH_SOURCE, BRACKET_AT_MM, BRACKET_LIP_MM, BRACKETS_PER_HEATER, FIN_CLEAR_MM, FIN_RULED, USUAL_BRACKET, FINS_MM_BASE,
+  PLAIN_BRACKET_FROM_BEND_MM, PLAIN_BRACKET_FROM_END_MM, PLAIN_BRACKET_RULED,
   finCodeInfo, finsFor, finListChecks, bracketsFor, bracketFitChecks, bracketWords, finDefaults, finLayout, finKg,
   stable, sha256Hex, sheetCode, codeChanges, itemSnapshot, snapshotDiff,
 };
