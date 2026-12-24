@@ -24,6 +24,7 @@ const { toGujarati, toHindi, isTranslated } = require('../translit');
 const U = require('./uTypeSheet');
 const R = require('./uRules');
 const PS = require('./partSizes');
+const FIFO = require('../fgFifo');
 // The fin weights St 29 takes by (kg per 50.8 mm of tube) — the app's own, not a copy.
 const { FINS_WEIGHT_PER_BASE } = require('../inventoryDeduction');
 const { uploadToStorage, deleteFromStorage, storageFilename } = require('../../middleware/upload');
@@ -47,6 +48,22 @@ const LOCK_DRAWING_AGENT = 0x44574741;   // 'DWGA'
 const WIDTH_HISTORY = require('./uWidthHistory.json').rows;
 const NOT_OPEN = [...R.CLOSED, 'pending_approval', 'rejected'];
 const HEAVY_PIN_REMARK_RE = /heavy[\s\-_.]*terminal[\s\-_.]*pin/i;   // as routes/orders.js
+
+// ── Finished Goods sheet (owner, 24 Dec 2026) ────────────────────────────────
+// "on the finished goods end the end product with fixtures seen are more
+// important than other details and finals ohms to check and voltage testing
+// and megger". A Finished Goods order's heaters come ready-made from the store,
+// so its sheet shows the finished heater with the fixtures from the item's list
+// and a FINAL CHECKS box, and leaves out how the heater is made (cut, coil,
+// cold zone, roller). Approving it stores the drawing only: the Inventory Job
+// Card is made on the order as before. The test figures are hers (24 Dec 2026,
+// "ok" to HV 1500 V for 1 minute, megger at least 100 MΩ at 500 V DC); the
+// resistance is the job card engine's finished figure ± 5%.
+const FG_CHECKS = { hvVolts: 1500, hvSeconds: 60, meggerMinMohm: 100, meggerVoltsDc: 500, ohmsTolPct: 5 };
+// What a Finished Goods sheet does not ask: the heater is already made.
+const FG_SKIP_QUESTIONS = new Set(['roller_mm', 'cold_zone_in', 'cold_zone_small_in', 'pin_in', 'pin_small_in', 'fixture', 'asmbly', 'dispatch_date', 'terminal_group']);
+// Where a Finished Goods card fits each list line: the 4-stage checklist (FG_STAGES).
+const FG_STAGE_FOR = { fins: ['FG St 4', 'by intake length'] };
 
 // The shop works in IST; the server's clock is UTC.
 const todayIst = () => new Date(Date.now() + 330 * 60e3).toISOString().slice(0, 10);
@@ -177,9 +194,10 @@ const sameOrderLevel = (d, key) => !!key && R.normaliseDwgNo(String(d.original_n
   .replace(/\.[a-z0-9]+$/i, '').replace(/^\d{10,}_/, '')) === key;
 
 // ── Is the item due? ──────────────────────────────────────────────────────────
-// Due: an open, approved order (not finished goods, not a replacement, no
-// drawing bypass); a plain U on Ø8 or Ø11; no drawing on the item, none for the
-// same number + Ø anywhere, none on the order under its number; no job card
+// Due: an open, approved order (not a replacement, no drawing bypass); a plain
+// U on Ø8 or Ø11; no drawing on the item, none for the same number + Ø anywhere
+// (a Finished Goods order gets its own sheet even then — owner, 24 Dec 2026),
+// none on the order under its number; no job card
 // (owner, 14 Nov 2026: "do not make a drawing when the app already has one…
 // do not make a job card when the item already has one"). `scope` is set when
 // the item is simply out of phase 1.
@@ -189,7 +207,7 @@ function verdict(st) {
   const sc = R.statusClass(order.status);
   if (sc === 'pending_approval') reasons.push('the order is waiting for approval');
   else if (sc !== 'open') reasons.push(`the order is ${String(order.status).replace(/_/g, ' ')}`);
-  if (order.order_type === 'finished_goods') reasons.push('a finished goods order');
+  const fg = order.order_type === 'finished_goods';
   if (order.replacement_query_id || order.replacement_of_order_id) reasons.push('a replacement order');
   if (order.drawing_bypassed) reasons.push('the order\'s drawing bypass is on');
   const label = R.parseULabel(item.drawing_number, item.product_code);
@@ -203,8 +221,8 @@ function verdict(st) {
   if (st.cards.length) reasons.push(`the item already has job card${st.cards.length > 1 ? 's' : ''} ${st.cards.map(c => c.job_card_no).join(', ')}`);
   if (st.legacyCards.length) reasons.push(`the order has job card ${st.legacyCards[0].job_card_no} with this drawing number`);
   if (st.orderLevelSame.length) reasons.push(`the order has a drawing "${st.orderLevelSame[0].original_name || st.orderLevelSame[0].file_name}" for this number`);
-  if (st.sameFiled.length) reasons.push(`${st.sameFiled[0].order} item ${st.sameFiled[0].itemId} (${st.sameFiled[0].dwg}) has a drawing with the same number and tube size — use Reuse`);
-  return { due: !scope && !reasons.length, scope, reasons, label };
+  if (st.sameFiled.length && !fg) reasons.push(`${st.sameFiled[0].order} item ${st.sameFiled[0].itemId} (${st.sameFiled[0].dwg}) has a drawing with the same number and tube size — use Reuse`);
+  return { due: !scope && !reasons.length, scope, reasons, label, fg };
 }
 
 // What stops the list going on the drawing as it is: the agent never edits a
@@ -235,10 +253,53 @@ function listBlocks(st) {
   return b;
 }
 
+// ── Finished Goods: what the store's heaters already carry (owner, 24 Dec 2026) ──
+// The ESB and the nut put on in production (St 23 / St 26), read off the list
+// of the job card that put the pieces this order takes (oldest first, as its
+// Inventory Job Card will) into the store. A list that names its own ESB, or
+// both nuts of every pin, keeps its own and nothing is added.
+async function storeHeaterLines(db, item, listLines) {
+  const out = { row: null, lines: [], from: null, flags: [] };
+  const row = await FIFO.storeRowFor(db, item);
+  if (!row) { out.flags.push(`no Finished Goods store row for ${item.drawing_number} — the sheet shows only the item's list`); return out; }
+  out.row = { id: row.id, drawingNo: row.drawing_no, qtyAvailable: Number(row.qty_available) || 0 };
+  const batches = await FIFO.batchesLeft(db, row.id);
+  const taken = FIFO.allocate(batches.map(b => ({ ...b })), Number(item.quantity) || 0).parts;
+  let nos = [...new Set(taken.map(b => b.job_card_no).filter(Boolean))];
+  if (!nos.length) {
+    nos = (await db.all(`SELECT DISTINCT ON (job_card_no) job_card_no, created_at FROM finished_goods_log
+      WHERE finished_good_id=$1 AND movement_type='inward' AND job_card_no IS NOT NULL ORDER BY job_card_no, created_at DESC`, [row.id]))
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(r => r.job_card_no);
+  }
+  const sets = [];
+  for (const no of nos) {
+    const r = await db.all(`SELECT ii.item_code AS code, ii.name, ii.name_gu, oii.qty, oi.quantity AS item_qty, o.order_code
+      FROM job_cards jc
+      JOIN order_items oi ON oi.id = COALESCE(jc.order_item_id, (SELECT x.id FROM order_items x WHERE x.order_id = jc.order_id
+        AND LOWER(TRIM(x.drawing_number)) = LOWER(REGEXP_REPLACE(TRIM(jc.drawing_no), '-[0-9]+$', '')) ORDER BY x.id LIMIT 1))
+      JOIN orders o ON o.id = oi.order_id
+      JOIN order_item_inventory oii ON oii.order_item_id = oi.id JOIN inventory_items ii ON ii.id = oii.inventory_item_id
+      WHERE jc.job_card_no = $1 ORDER BY oii.id`, [no]);
+    const keep = r.filter(l => ['esb', 'nut'].includes(roleFor(l.code)))
+      .map(l => ({ code: l.code, name: l.name, name_gu: l.name_gu, per: R.round(Number(l.qty) / (Number(l.item_qty) || 1), 2) }));
+    if (keep.length) sets.push({ cardNo: no, order: r[0].order_code, lines: keep });
+  }
+  if (!sets.length) { out.flags.push(`the store's ${row.drawing_no} heaters came in without a job card list — the sheet shows only the item's list`); return out; }
+  const key = (s) => s.lines.map(l => `${l.code}×${l.per}`).sort().join(',');
+  if (sets.some(s => key(s) !== key(sets[0]))) {
+    out.flags.push(`the store's ${row.drawing_no} heaters were made with different ESB / nuts (${[...new Map(sets.map(s => [key(s), s])).values()].map(s => `${s.order}: ${key(s)}`).join('; ')}) — the sheet shows ${sets[0].order}'s, the oldest this order takes`);
+  }
+  const listPer = (role) => listLines.filter(l => roleFor(l.code) === role).reduce((a, l) => a + Number(l.qty || 0), 0) / (Number(item.quantity) || 1);
+  out.lines = sets[0].lines.filter(l => (roleFor(l.code) === 'esb' ? listPer('esb') === 0 : listPer('nut') < 4));
+  out.from = { order: sets[0].order, cardNo: sets[0].cardNo };
+  return out;
+}
+
 // ── The queue ─────────────────────────────────────────────────────────────────
 // Items on open orders with no drawing of their own. due[]: the ones the app
-// can draw now. skipped[]: the rest, each with its reason. Finished goods and
-// bypassed orders never need a drawing, so they are not listed at all.
+// can draw now. skipped[]: the rest, each with its reason. Bypassed orders
+// never need a drawing, so they are not listed at all. Finished Goods orders
+// are listed (owner, 24 Dec 2026) and get the Finished Goods sheet.
 async function findDue(db, { orderId = null } = {}) {
   const rows = await db.all(`SELECT oi.*, o.order_code, o.status, o.order_type, o.drawing_bypassed, o.replacement_query_id,
       o.replacement_of_order_id, o.order_date::text AS order_date_text, c.customer_code,
@@ -246,7 +307,7 @@ async function findDue(db, { orderId = null } = {}) {
       (SELECT string_agg(jc.job_card_no, ', ' ORDER BY jc.id) FROM job_cards jc WHERE jc.order_id = oi.order_id
          AND jc.order_item_id IS NULL AND LOWER(TRIM(jc.drawing_no)) = LOWER(TRIM(oi.drawing_number))) AS legacy_nos
     FROM order_items oi JOIN orders o ON o.id = oi.order_id LEFT JOIN customers c ON c.id = o.customer_id
-    WHERE o.status <> ALL($1::text[]) AND o.order_type IS DISTINCT FROM 'finished_goods' AND NOT COALESCE(o.drawing_bypassed, FALSE)
+    WHERE o.status <> ALL($1::text[]) AND NOT COALESCE(o.drawing_bypassed, FALSE)
       AND ($2::int IS NULL OR o.id = $2)
       AND NOT EXISTS (SELECT 1 FROM order_drawings d WHERE d.item_id = oi.id)
     ORDER BY o.order_date NULLS LAST, oi.id`, [NOT_OPEN, orderId ? parseInt(orderId, 10) : null]);
@@ -286,7 +347,7 @@ async function findDue(db, { orderId = null } = {}) {
     const lb = listBlocks(st);
     if (lb.length) { skipped.push({ ...base, reason: lb[0] }); continue; }
     due.push({ ...base, uIn: v.label.uIn, dia: Number(r.tube_diameter), wattage: Number(r.wattage), voltage: Number(r.voltage),
-      tube: r.tube_material, remark: String(r.remark || '').trim(), orderDate: r.order_date_text, orderType: r.order_type });
+      tube: r.tube_material, remark: String(r.remark || '').trim(), orderDate: r.order_date_text, orderType: r.order_type, fg: !!v.fg });
   }
   return { due, skipped, counts: { due: due.length, skipped: skipped.length } };
 }
@@ -379,6 +440,10 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
     },
     status: null, statusLine: null, reasons: [], blocks: [], flags: [], draftNotes: [], mismatches: [], questions: [],
   };
+  // A Finished Goods order: the finished heater, its fixtures and the final checks (owner, 24 Dec 2026).
+  const fg = order.order_type === 'finished_goods';
+  p.fg = fg;
+  if (fg) p.fgChecks = { ...FG_CHECKS };
   p.snapshot = R.itemSnapshot({ order: { ...order, dispatch_date: order.dispatch_date_text }, item, lines,
     drawingCount: st.drawings.length, cardCount: st.cards.length, legacyCardCount: st.legacyCards.length });
   const finish = (status, line) => {
@@ -415,7 +480,14 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
 
   // ── Remark and fitting set ──
   const rem = R.parseRemark(item.remark);
-  const lineCodes = lines.map(l => ({ code: l.code, qty: l.qty }));
+  // Finished Goods: the ESB and nut the store's heaters already carry count with the list (owner, 24 Dec 2026).
+  const store = fg ? await storeHeaterLines(db, item, lines) : null;
+  if (store) {
+    p.flags.push(...store.flags);
+    p.store = { row: store.row, from: store.from, lines: store.lines.map(l => ({ code: l.code, perHeater: l.per })) };
+  }
+  const storeQtyLines = (store?.lines || []).map(l => ({ code: l.code, name: l.name, name_gu: l.name_gu, qty: R.round(l.per * Number(item.quantity), 2), per: l.per }));
+  const lineCodes = [...lines, ...storeQtyLines].map(l => ({ code: l.code, qty: l.qty }));
   const ls = R.listShape(lineCodes, item.quantity);
   const fitRes = R.fittingSetFor(rem, lineCodes, item.quantity);
   // Fins: the remark, the drawing number or the list's FIN- line (owner, 16 Nov 2026).
@@ -433,7 +505,12 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   // A set with two nut places (nut washer, + brackets, + nipple): which nut line
   // is at each, and whether she must say so because the list has brass.
   const twoNuts = (U.FITTING_SETS[set]?.pin || []).filter(rl => rl === 'nut').length === 2;
-  const nutC = twoNuts ? nutChoice(lines, item.quantity, answers.nuts) : null;
+  const nutC = twoNuts ? nutChoice([...lines, ...storeQtyLines], item.quantity, answers.nuts) : null;
+  // Finished Goods: the store heater's own nut sits next to the ESB (it was put
+  // on in production); the list's nut goes outside the washers — nothing to ask.
+  const storeNut = storeQtyLines.find(l => roleFor(l.code) === 'nut');
+  const listNut = lines.find(l => roleFor(l.code) === 'nut');
+  if (nutC && storeNut && listNut) Object.assign(nutC, { nuts: [storeNut.code, listNut.code], asked: false, block: null, answer: null, options: [], fromStore: true });
   if (nutC?.block) p.blocks.push(nutC.block);
 
   // ── Shape: the client's inside gap, the roller, the total length ──
@@ -493,7 +570,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   const W = R.round(madeInside + 2 * d, 2);
   // The client's inside, kept only when the roller makes another one.
   const clientInsideMm = Math.abs(madeInside - clientInside) > 0.01 ? clientInside : null;
-  if (rollerIsNew) p.flags.push(`New roller ${R.trimNum(roller)} mm to make before bending — not in your roller list`);
+  if (rollerIsNew && !fg) p.flags.push(`New roller ${R.trimNum(roller)} mm to make before bending — not in your roller list`);
   // QU: total = 2 U + 2 Q + 2 × the nipple's size (inventory length), none without a nipple.
   // Only when the item's inventory list has a nipple line (owner, 2 Dec 2026:
   // "Nipple length will only be added if the inventory has a nipple in it") —
@@ -628,12 +705,14 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   q({ key: 'terminal_group', type: 'select', options: TG.TERMINAL_GROUPS.map(g => ({ value: g.key, label: g.label })), label: 'Terminal pin type',
     value: group || TG.DEFAULT_GROUP, source: answers.terminal_group ? 'your answer' : 'Regular unless you choose' });
   q({ key: 'note', type: 'textarea', label: 'Note on the sheet (optional)', value: answers.note || '', source: '' });
+  // The heater is already made: nothing about how it is made is asked.
+  if (fg) p.questions = p.questions.filter(x => !FG_SKIP_QUESTIONS.has(x.key));
 
   // ── The card, from the app's own draft ──
   const draft = await buildDraft(db, item.id, p.body.fixture ? p.body : { ...p.body, fixture: '?' });
   if (!draft.ok) { p.blocks.push(`the job card engine refuses it: ${draft.error}`); return finish('blocked', p.blocks[0]); }
   const card = draft.card;
-  if (card.gauge == null) p.blocks.push('no wire on the gauge sheet reaches this coil length — make this card by hand on the order');
+  if (card.gauge == null && !fg) p.blocks.push('no wire on the gauge sheet reaches this coil length — make this card by hand on the order');
   p.draftNotes = [...(card.warnings || []), ...(draft.notes || [])];
   const stud = String(card.studLabel || '').match(/M\d+/i)?.[0]?.toUpperCase() || (d === 11 ? 'M5' : 'M4');
   p.figures = {
@@ -653,13 +732,13 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
     czSmallIn: card.coldZoneSmallIn, diaMm: d, wattsPerElement: card.wattage });
   p.blocks.push(...chk.blocks);
   p.flags.push(...chk.flags);
-  if (draft.pins?.missing?.length) p.flags.push(`no terminal pin in inventory for ${draft.pins.missing.join(' and ')} — the card's slip waits until design chooses the pin`);
+  if (draft.pins?.missing?.length && !fg) p.flags.push(`no terminal pin in inventory for ${draft.pins.missing.join(' and ')} — the card's slip waits until design chooses the pin`);
   if (set && set.includes('ceramic')) p.flags.push('the ceramic is not an inventory item — Detail D shows it without a part number');
   if (fitRes.notes.length) p.flags.push(...fitRes.notes.map(nt => `list vs remark: ${nt}`));
   // The customer's earlier U widths for this Ø and set: a flag only (R-g).
   const histFlag = R.widthHistoryFlag({ rows: [...WIDTH_HISTORY, ...(await agentSheetWidths(db, order.customer_code))],
     customerCode: order.customer_code, diaMm: d, set, itemId: item.id, madeInsideMm: madeInside, insideFrom: insideSrc.from });
-  if (histFlag && !isQU && !isUL) p.flags.push(histFlag);   // the history is of plain U drawings
+  if (histFlag && !isQU && !isUL && !fg) p.flags.push(histFlag);   // the history is of plain U drawings
 
   // ── Parts: the stages' material by the card, then the item's list unchanged ──
   const codes = [card.gauge != null ? `SPR-KD-${card.gauge}` : null, draft.pins?.big, draft.pins?.small, d === 11 ? 'PVC-FB11-M5' : 'PVC-FB08-M4', 'MGO-65A', item.tube_material].filter(Boolean);
@@ -690,28 +769,35 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   const coilPart = card.gauge == null
     ? { key: 'coil', role: 'coil', code: null, stage: ['St 1 Coil', '(weighed St 3)'], line1: 'coil wire — none on the gauge sheet (made by hand)', gu: '', hi: '', perPc: '1 coil', forOrder: `${q0} coils` }
     : { key: 'coil', role: 'coil', code: `SPR-KD-${card.gauge}`, stage: ['St 1 Coil', '(weighed St 3)'], ...tri(`SPR-KD-${card.gauge}`), perPc: '1 coil', forOrder: `${q0} coils` };
+  // A Finished Goods sheet lists the pins as already on the heater and the
+  // item's list as the fixtures its card fits; nothing the stages make it from.
+  const pinStage = (end) => (fg ? ['On the heater', 'from the store'] : ['St 4 Spot', `${end} end`]);
   const parts = [
-    coilPart,
-    ...(pinsFromList ? [] : [{ key: 'pinwh', role: 'pinwh', code: pinCode('big'), stage: ['St 4 Spot', 'big end'], ...tri(pinCode('big'), draft.pins?.big ? null : 'no item in inventory'), perPc: '1', forOrder: String(q0) },
-      { key: 'pinwo', role: 'pinwo', code: pinCode('small'), stage: ['St 4 Spot', 'small end'], ...tri(pinCode('small'), draft.pins?.small ? null : 'no item in inventory'), perPc: '1', forOrder: String(q0) }]),
-    { key: 'tube', role: 'tube', code: item.tube_material, stage: ['St 5', 'Tube cutting'], ...tri(item.tube_material), perPc: [`${fx(ftPc)} ft`, `${fx(card.cuttingLengthMm, 1)} mm`], forOrder: `${fx(ftPc * q0, 1)} ft` },
-    { key: 'fbush', role: 'fbush', code: fbush, stage: ['St 6', 'Filling'], ...tri(fbush), perPc: '2', forOrder: String(2 * q0) },
-    { key: 'mgo', role: 'mgo', code: 'MGO-65A', stage: ['St 6', 'Filling'], ...tri('MGO-65A'), perPc: `${Math.round(mgoKgPc * 1000)} g`, forOrder: `${fx(mgoKgPc * q0)} kg` },
+    ...(fg ? [] : [coilPart]),
+    ...(pinsFromList ? [] : [{ key: 'pinwh', role: 'pinwh', code: pinCode('big'), stage: pinStage('big'), ...tri(pinCode('big'), draft.pins?.big ? null : 'no item in inventory'), perPc: '1', forOrder: String(q0) },
+      { key: 'pinwo', role: 'pinwo', code: pinCode('small'), stage: pinStage('small'), ...tri(pinCode('small'), draft.pins?.small ? null : 'no item in inventory'), perPc: '1', forOrder: String(q0) }]),
+    // Finished Goods: the ESB and nut already on the store's heaters.
+    ...[...storeQtyLines].sort((a, b) => (ORDER_OF[roleFor(a.code)] ?? 99) - (ORDER_OF[roleFor(b.code)] ?? 99)).map(l => ({ key: `store-${roleFor(l.code)}`, role: roleFor(l.code), code: l.code, stage: ['On the heater', 'from the store'], ...tri(l.code, l.name, l.name_gu),
+      perPc: Number.isInteger(l.per) ? String(l.per) : fx(l.per, 2), forOrder: String(l.qty), fromStore: true })),
+    ...(fg ? [] : [
+      { key: 'tube', role: 'tube', code: item.tube_material, stage: ['St 5', 'Tube cutting'], ...tri(item.tube_material), perPc: [`${fx(ftPc)} ft`, `${fx(card.cuttingLengthMm, 1)} mm`], forOrder: `${fx(ftPc * q0, 1)} ft` },
+      { key: 'fbush', role: 'fbush', code: fbush, stage: ['St 6', 'Filling'], ...tri(fbush), perPc: '2', forOrder: String(2 * q0) },
+      { key: 'mgo', role: 'mgo', code: 'MGO-65A', stage: ['St 6', 'Filling'], ...tri('MGO-65A'), perPc: `${Math.round(mgoKgPc * 1000)} g`, forOrder: `${fx(mgoKgPc * q0)} kg` }]),
     ...[...lines].sort((a, b) => (ORDER_OF[roleFor(a.code)] ?? 99) - (ORDER_OF[roleFor(b.code)] ?? 99)).map(l => {
       const role = roleFor(l.code);
       if (role === 'fins') {
         const k = finKgOf(l.code);
         // St 29 only takes the stock; the fins go on earlier (review, 16 Nov 2026 — the winding stage is in the notes).
-        return { key: role, role, code: l.code, stage: ['Stock St 29', 'by tube length'], ...tri(l.code, l.name, l.name_gu),
+        return { key: role, role, code: l.code, stage: fg ? FG_STAGE_FOR.fins : ['Stock St 29', 'by tube length'], ...tri(l.code, l.name, l.name_gu),
           perPc: k ? `${fx(k.kgPerPc, 3)} kg` : '—', forOrder: k ? `${fx(k.kgForOrder, 3)} kg` : '—' };
       }
       const per = Number(l.qty) / (q0 || 1);
-      return { key: role, role, code: l.code, stage: STAGE_FOR[role] || ['St 26', 'Nut Washer'], ...tri(l.code, l.name, l.name_gu),
+      return { key: role, role, code: l.code, stage: fg ? (FG_STAGE_FOR[role] || ['FG St 1', 'Nut Washer']) : (STAGE_FOR[role] || ['St 26', 'Nut Washer']), ...tri(l.code, l.name, l.name_gu),
         perPc: Number.isInteger(per) ? String(per) : fx(per, 2), forOrder: String(Number(l.qty)) };
     }),
   ].map((x, i) => ({ ...x, no: i + 1 }));
   p.parts = parts.map(x => ({ no: x.no, code: x.code, line: x.line1, stage: Array.isArray(x.stage) ? x.stage.join(' ') : x.stage,
-    perPc: Array.isArray(x.perPc) ? x.perPc.join(' · ') : x.perPc, forOrder: x.forOrder, fromList: !['coil', 'pinwh', 'pinwo', 'tube', 'fbush', 'mgo'].includes(x.role) }));
+    perPc: Array.isArray(x.perPc) ? x.perPc.join(' · ') : x.perPc, forOrder: x.forOrder, fromList: !x.fromStore && !['coil', 'pinwh', 'pinwo', 'tube', 'fbush', 'mgo'].includes(x.role), ...(x.fromStore ? { fromStore: true } : {}) }));
 
   // Detail D for this set, from the list where it says more than the set's default.
   const FS = U.FITTING_SETS[set] || { pin: [], tube: [] };
@@ -749,7 +835,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   const esbStd = parts.some(x => x.role === 'esb') ? null : (d === 11 ? 'ESB-11' : 'ESB-08');
   if (esbStd) sizeCodes.push(esbStd);
   const ps = await PS.partSizesFor(db, sizeCodes);
-  if (esbStd && ps.sizes[esbStd]) p.flags.push(`the list has no ESB line — Detail D shows ${esbStd}, the Ø${d} ceramic bead, marked not on the list; design to add it if it is fitted`);
+  if (esbStd && ps.sizes[esbStd] && !fg) p.flags.push(`the list has no ESB line — Detail D shows ${esbStd}, the Ø${d} ceramic bead, marked not on the list; design to add it if it is fitted`);
   const FIELD_WORD = { odMm: 'OD', lenMm: 'length', hMm: 'height', wMm: 'width', footLenMm: 'foot length', headOdMm: 'head OD', spigotOdMm: 'spigot OD' };
   for (const c of ps.conflicts) {
     p.flags.push(`Part size: ${c.code} ${FIELD_WORD[c.field] || c.field} — the inventory notes say ${R.trimNum(c.notes)}, ${c.seedSource} says ${R.trimNum(c.seed)}; the sheet draws the notes' figure — correct the wrong one in Inventory`);
@@ -824,7 +910,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   // ── The sheet ──
   const shape = { uLabel, uLengthIn: uIn, uLengthMm: TL.drawnULengthMm, nominalULengthMm: TL.nominalULengthMm, outsideWidthMm: W, insideMm: madeInside,
     rollerMm: roller, rollerIsNew, clientInsideMm, insideSource: insideSrc.short, ...(isQU ? { qIn, nippleMm: nipSizeMm } : {}), ...(isUL ? { lIn } : {}) };
-  const ctx = { isUL, lIn, isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered: !!rollerChosen, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today,
+  const ctx = { fg, store, isUL, lIn, isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered: !!rollerChosen, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today,
     ps, finSheet, esbStd: esbStd && ps.sizes[esbStd] ? esbStd : null };
   const preview = U.renderUTypeSheet(buildSheetSpec(ctx, { production: false, confirmed }));
   p.html = preview.html;
@@ -849,6 +935,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   const open = p.questions.filter(x => x.required && !x.answered);
   if (p.blocks.length) return finish('blocked', p.blocks[0]);
   if (open.length) return finish('needs_answer', `answer ${open.map(x => x.label).join(', ')}`);
+  if (fg) return finish('ready', `${item.drawing_number}: Finished Goods sheet — the finished heater with its fixtures; final checks ${fx(card.ohmsAfterDraw)} Ω ± ${FG_CHECKS.ohmsTolPct}%, HV ${FG_CHECKS.hvVolts} V for ${FG_CHECKS.hvSeconds / 60} minute, megger at least ${FG_CHECKS.meggerMinMohm} MΩ`);
   return finish('ready', `${item.drawing_number}: total length ${TL.str}" (${TL.formula}), cold zone ${card.coldZoneBigIn}" / ${card.coldZoneSmallIn}", ${card.gauge} SWG`);
 }
 
@@ -856,7 +943,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
 // says FOR APPROVAL; the production copy — the one stored on the order item —
 // FOR PRODUCTION, with the fitting order no longer TO CONFIRM once she approved it.
 function buildSheetSpec(c, { production, confirmed }) {
-  const { isUL, lIn, isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today, ps, finSheet, esbStd } = c;
+  const { fg, store, isUL, lIn, isQU, qIn, nipSizeMm, aboveNote, st, p, card, geo, TL, uIn, uLabel, shape, insideSrc, rollerAnswered, std, d, cz, pin, fixture, stud, parts, group, shownGroup, pinsFromList, rem, inv, approver, today, ps, finSheet, esbStd } = c;
   const { item, order } = st;
   const q0 = Number(item.quantity);
   const matShort = MAT(item.tube_material);
@@ -912,7 +999,7 @@ function buildSheetSpec(c, { production, confirmed }) {
     finNotes.push(bw.note);
   }
   const sizeNote = ps && ps.missing.length ? [`Size not in inventory, drawn at the usual size: ${ps.missing.join(', ')}.`] : [];
-  return {
+  const base = {
     banner: `${isUL ? 'UL TYPE HEATER' : isQU ? 'QU TYPE HEATER' : 'U TYPE HEATER'}  |  ${card.statedWattage} W, ${card.voltage} V AC  |  ${matShort} Ø${d}  |  ${q0} NOS  |  ${order.order_code} · ${order.customer_code || ''}  |  ${card.coldZoneBigIn}" COLD ZONE · ${fixUp}`,
     title: `${isUL ? 'UL TYPE HEATER' : isQU ? 'QU TYPE HEATER' : 'U TYPE HEATER'} — ${card.statedWattage} W / ${card.voltage} V`,
     subtitle: `${matShort === 'INCOLOY' ? 'Incoloy' : matShort} Ø${d} · ${uLabel} · ${card.coldZoneBigIn}" cold zone · ${String(fixture || '').toLowerCase()}`,
@@ -980,6 +1067,55 @@ function buildSheetSpec(c, { production, confirmed }) {
       client: order.customer_code || '', product: item.product_code || '', dwgNo: item.drawing_number, rev: '00', date: tbDate, order: order.order_code,
       drawn: 'PHE APP (DRAWING AGENT)', checked: '—', approved: production ? String(approver?.name || 'OWNER').toUpperCase() : 'OWNER (ON APPROVAL)',
     },
+  };
+  if (!fg) return base;
+
+  // ── Finished Goods (owner, 24 Dec 2026): the finished heater, its fixtures, the final checks ──
+  const kind = isUL ? 'UL TYPE HEATER' : isQU ? 'QU TYPE HEATER' : 'U TYPE HEATER';
+  const ck = FG_CHECKS;
+  const ohms = fx(card.ohmsAfterDraw), lo = fx(card.ohmsAfterDrawMin), hi = fx(card.ohmsAfterDrawMax);
+  const pinRoles = ['pinwh', 'pinwo', 'listpin'];
+  const fixParts = parts.filter(x => !pinRoles.includes(x.role) && !x.fromStore);
+  const onHeater = parts.filter(x => pinRoles.includes(x.role) || x.fromStore);
+  const storeParts = parts.filter(x => x.fromStore);
+  const perWord = (x) => [].concat(x.perPc).filter(Boolean).join(' · ');
+  const fgRows = [
+    ['Rating', `${card.statedWattage} W${card.elements > 1 ? ` (${card.elements} elements)` : ''}`],
+    ['Supply', `${card.voltage} V AC, 1-ph · ${fx(card.statedWattage / card.voltage)} A`],
+    ['Resistance, finished', `${ohms} Ω ± ${ck.ohmsTolPct}% (${lo} – ${hi})`],
+    ['Sheath', `${tubeName}, Ø${d}`],
+    isUL ? [`U length "${uLabel}"`, `${t2(uIn)}" far end to the outside of the bent-up leg · L ${t2(lIn)}"`]
+      : isQU ? [`U length "${uLabel}"`, `${t2(uIn)}" loop's outer end to the nipple's inner face · loop (Q) ${t2(qIn)}"`]
+      : [`U length "${uLabel}"`, `${fx(drawnMm, 1)} mm end to end`],
+    ['Shape', `${t2(shape.insideMm)} inside · ${t2(shape.outsideWidthMm)} outside · legs ${t2(geo.cc)} c/c`],
+    ['Terminal pins', `${stud} SS, 1" out · W/H big end, W/O small end`],
+    ...(storeParts.length ? [['On the heater', storeParts.map(x => `${perWord(x)} × ${x.code}`)]] : []),
+    ...finRows,
+    ['Fixtures, per heater', fixParts.length ? fixParts.map(x => `${perWord(x)} × ${x.code}`) : 'none on the list'],
+    ['Finish', `${item.plating_instructions || '—'} (plating instruction)`],
+  ];
+  const nos = (arr) => arr.map(x => x.no).join(', ') || '—';
+  const fgNotes = [
+    `Finished Goods: the heaters are taken ready-made from the Finished Goods store (drawing ${item.drawing_number}). This sheet shows the finished heater, the fixtures its Inventory Job Card fits and the final checks. All dimensions in mm; inches marked ". Do not scale.`,
+    `The order as typed: ${order.order_code} · ${order.customer_code || ''} · ${item.drawing_number} · ${q0} Nos · ${card.statedWattage} W ${card.voltage} V · ${item.tube_material} · remark "${p.order.remark}" · ${item.plating_instructions || '—'}.`,
+    `Fixtures: line${fixParts.length > 1 ? 's' : ''} ${nos(fixParts)} ${fixParts.length > 1 ? 'are' : 'is'} the item's list in the app, unchanged, fitted at FG stage 1 (Nut Washer). Line${onHeater.length > 1 ? 's' : ''} ${nos(onHeater)} ${onHeater.length > 1 ? 'are' : 'is'} already on the heater from the store${storeParts.length && store?.from ? ` (${storeParts.map(x => x.code).join(', ')} as the list of ${store.from.order}, card ${store.from.cardNo}, the oldest batch this order takes)` : ''}.`,
+    `${fitOrder.length ? `Terminal end, from the tube: ${fitOrder.join(', ')}.` : 'Terminal end: as Detail D.'}${confirmed ? (p.fitting.ruled ? ' (Ms. Vama, 14 Nov 2026.)' : ' (confirmed by Ms. Vama.)') : ' Fitting order TO CONFIRM by Ms. Vama.'}${brassByAnswer ? ` ${p.fitting.nuts.every(c => /^NUT-BR-/i.test(c)) ? 'Brass nuts' : 'Brass nut'} as the item's list — Ms. Vama's answer on this sheet.` : ''}`,
+    ...(brk ? [R.bracketWords({ brk, fin, production }).note] : []),
+    `Final checks on EVERY heater, written on the Inventory Job Card — FG stage 2: HV ${ck.hvVolts} V AC for ${ck.hvSeconds / 60} minute, terminals to sheath, no breakdown; light check; resistance ${lo} – ${hi} Ω. FG stage 3: megger at least ${ck.meggerMinMohm} MΩ at ${ck.meggerVoltsDc} V DC, terminals to sheath. A heater outside any limit is not dispatched.`,
+    ...sizeNote,
+    ...instrNotes,
+    ...(p.answers.note ? [p.answers.note] : []),
+  ];
+  return {
+    ...base,
+    banner: `FINISHED GOODS  |  ${kind}  |  ${card.statedWattage} W, ${card.voltage} V AC  |  ${matShort} Ø${d}  |  ${q0} NOS  |  ${order.order_code} · ${order.customer_code || ''}  |  ${fixUp}`,
+    bannerColor: '#1f3a68',
+    title: `${kind} — FINISHED GOODS`,
+    subtitle: `${matShort === 'INCOLOY' ? 'Incoloy' : matShort} Ø${d} · ${uLabel} · ${card.statedWattage} W / ${card.voltage} V · ${String(fixture || '').toLowerCase()}`,
+    card: { ...base.card, rows: fgRows },
+    notes: fgNotes,
+    fgChecks: { ohms, ohmsMin: lo, ohmsMax: hi, tolPct: ck.ohmsTolPct, hvVolts: ck.hvVolts, hvSeconds: ck.hvSeconds, meggerMinMohm: ck.meggerMinMohm, meggerVoltsDc: ck.meggerVoltsDc },
+    tb: { ...base.tb, status: production ? 'FOR DISPATCH — APPROVED BY OWNER' : 'FOR APPROVAL' },
   };
 }
 
@@ -1109,7 +1245,9 @@ async function approve(db, itemId, { answers = {}, sheetCode, fittingConfirmed =
       written.push(storagePath);
       const fz = p.figures.fins, bz = p.figures.brackets;
       const finWords = fz ? ` ${fz.label}: ${fz.onBend ? 'round the bend' : 'legs only'}, ${R.trimNum(fz.stopBeforeEndMm)} mm bare at each end, pitch ${R.trimNum(fz.pitchMm)}${bz ? `; brackets ${R.trimNum(bz.fromBendMm)} from the outer end of the U, ${R.trimNum(bz.fromEndMm)} from the tube end` : ''}.` : '';
-      const notes = `Drawn in the app (Drawings to make) and approved by ${user.name || 'the owner'} on ${today} — sheet ${p.sheetCode}. Total length ${p.figures.totalLengthIn}" = ${p.figures.totalFormula}; ${R.trimNum(p.figures.insideMm)} inside, roller ${R.trimNum(p.figures.rollerMm)}${p.figures.rollerIsNew ? ' (NEW)' : ''}.${finWords}`;
+      const notes = p.fg
+        ? `Finished Goods sheet drawn in the app (Drawings to make) and approved by ${user.name || 'the owner'} on ${today} — sheet ${p.sheetCode}. The finished heater with its fixtures; final checks ${p.production.fgChecks.ohmsMin} – ${p.production.fgChecks.ohmsMax} Ω, HV ${FG_CHECKS.hvVolts} V AC ${FG_CHECKS.hvSeconds / 60} min, megger at least ${FG_CHECKS.meggerMinMohm} MΩ at ${FG_CHECKS.meggerVoltsDc} V DC.`
+        : `Drawn in the app (Drawings to make) and approved by ${user.name || 'the owner'} on ${today} — sheet ${p.sheetCode}. Total length ${p.figures.totalLengthIn}" = ${p.figures.totalFormula}; ${R.trimNum(p.figures.insideMm)} inside, roller ${R.trimNum(p.figures.rollerMm)}${p.figures.rollerIsNew ? ' (NEW)' : ''}.${finWords}`;
       const drawingId = await orderRoutes.recordOrderDrawing(t, { orderId: p.orderId, itemId: id, file: { storagePath, filename, originalname }, notes, userId: user.id, log });
       const approvedAt = new Date().toISOString();
       await t.run('UPDATE order_drawings SET agent_spec = $1 WHERE id = $2', [JSON.stringify({
@@ -1119,6 +1257,13 @@ async function approve(db, itemId, { answers = {}, sheetCode, fittingConfirmed =
       const drawing = await t.get('SELECT * FROM order_drawings WHERE id=$1', [drawingId]);
       const refused = await orderRoutes.approveOrderDrawing(t, { orderId: p.orderId, drawing, userId: user.id, log });
       if (refused) throw refusal(refused.status, refused.body);
+      const drawingOut = { id: drawingId, file_path: storagePath, file_name: filename, original_name: originalname };
+      // A Finished Goods order: the drawing only — its Inventory Job Card is
+      // made on the order from the store, as before (owner, 24 Dec 2026).
+      if (p.fg) {
+        return { status: 201, body: { ok: true, fg: true, itemId: id, orderId: p.orderId, orderCode: p.order.orderCode, drawingNumber: p.order.drawingNumber,
+          sheetCode: p.sheetCode, drawing: drawingOut, cards: [] } };
+      }
 
       // The job card(s), exactly as Make Job Card makes them.
       const g = await jobCardRoutes.generateJobCard(t, { body: p.body, user, log });
@@ -1129,7 +1274,7 @@ async function approve(db, itemId, { answers = {}, sheetCode, fittingConfirmed =
       if (diffs.length) throw refusal(500, { error: `The job card does not match the sheet (${diffs.join('; ')}) — nothing was saved.` });
       return { status: 201, body: {
         ok: true, itemId: id, orderId: p.orderId, orderCode: p.order.orderCode, drawingNumber: p.order.drawingNumber, sheetCode: p.sheetCode,
-        drawing: { id: drawingId, file_path: storagePath, file_name: filename, original_name: originalname },
+        drawing: drawingOut,
         cards: cards.map(c => ({ id: c.id, job_card_no: c.job_card_no, qty: c.qty })),
       } };
     });
@@ -1168,7 +1313,9 @@ async function notifyDrawingsDue(db, orderId, actor, { itemIds = null } = {}) {
       userId: u.id, type: 'drawing_ready', sourceUserId: actor?.id || null,
       link: n === 1 ? `/drawings-to-make?item=${fresh[0].itemId}` : `/drawings-to-make?items=${fresh.map(x => x.itemId).join(',')}`,
       title: `${n} U type drawing${n > 1 ? 's' : ''} ready to check on ${fresh[0].order}`,
-      body: `${fresh.map(x => x.dwg).join(', ')} — the app has worked out the sheet${n > 1 ? 's' : ''} and the job card figures; check the answers and approve.`,
+      body: fresh.every(x => x.fg)
+        ? `${fresh.map(x => x.dwg).join(', ')} — Finished Goods: the app has drawn the finished heater${n > 1 ? 's' : ''} with the fixtures and the final checks; check and approve.`
+        : `${fresh.map(x => x.dwg).join(', ')} — the app has worked out the sheet${n > 1 ? 's' : ''} and the job card figures; check the answers and approve.`,
     });
     sent++;
   }

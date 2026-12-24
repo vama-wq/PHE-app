@@ -117,6 +117,7 @@ function Queue({ onOpen }) {
           </h1>
           <p className="text-gray-500 text-sm mt-0.5">
             Plain U type heaters the app draws itself. Check the answers, approve once — the drawing goes on the order item and the job card is made.
+            Finished Goods orders get a sheet of the finished heater with its fixtures and the final checks; approving it puts only the drawing on the item.
           </p>
         </div>
         <button onClick={load} className="btn-secondary flex items-center gap-1.5 text-sm"><RefreshCw size={14} /> Refresh</button>
@@ -150,7 +151,10 @@ function Queue({ onOpen }) {
                     <div className="font-semibold text-gray-800">{d.order}</div>
                     <div className="text-xs text-gray-400">{d.customer}</div>
                   </td>
-                  <td className="px-4 py-2.5 font-medium text-brand-700">{d.dwg}</td>
+                  <td className="px-4 py-2.5 font-medium text-brand-700">
+                    {d.dwg}
+                    {d.fg && <span className="ml-2 align-middle text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">Finished Goods</span>}
+                  </td>
                   <td className="px-4 py-2.5 text-right">{d.qty}</td>
                   <td className="px-4 py-2.5 text-gray-600">{d.wattage} W · {d.voltage} V · Ø{d.dia}</td>
                   <td className="px-4 py-2.5 text-gray-600">{d.remark || '—'}</td>
@@ -327,17 +331,21 @@ function ItemSheet({ itemId, onBack }) {
       <div className="p-6 max-w-3xl mx-auto">
         {back}
         <div className="card p-6">
-          <div className="flex items-center gap-2 text-green-700 font-semibold text-lg mb-2"><CheckCircle2 size={20} /> Drawing approved and the job card made</div>
+          <div className="flex items-center gap-2 text-green-700 font-semibold text-lg mb-2"><CheckCircle2 size={20} /> {done.fg ? 'Drawing approved' : 'Drawing approved and the job card made'}</div>
           <p className="text-sm text-gray-600 mb-4">
             {done.drawingNumber} is on <Link to={`/orders/${done.orderId}`} className="text-brand-600 hover:underline font-medium">{done.orderCode}</Link> as an approved drawing
             (sheet {done.sheetCode}). <a href={`/uploads/${done.drawing.file_path}`} target="_blank" rel="noopener noreferrer" className="text-brand-600 hover:underline">Open the drawing</a>.
           </p>
-          <div className="text-xs uppercase tracking-wide text-gray-500 mb-1.5">Job card{done.cards.length > 1 ? 's' : ''}</div>
-          <ul className="space-y-1 mb-5">
-            {done.cards.map(c => (
-              <li key={c.id}><Link to={`/job-cards/${c.id}`} className="text-brand-600 hover:underline font-medium">{c.job_card_no}</Link> <span className="text-gray-500">— {c.qty} pcs</span></li>
-            ))}
-          </ul>
+          {done.fg ? (
+            <p className="text-sm text-gray-600 mb-5">Finished Goods: make the Inventory Job Card on the order, as before — it takes the heaters from the store.</p>
+          ) : (<>
+            <div className="text-xs uppercase tracking-wide text-gray-500 mb-1.5">Job card{done.cards.length > 1 ? 's' : ''}</div>
+            <ul className="space-y-1 mb-5">
+              {done.cards.map(c => (
+                <li key={c.id}><Link to={`/job-cards/${c.id}`} className="text-brand-600 hover:underline font-medium">{c.job_card_no}</Link> <span className="text-gray-500">— {c.qty} pcs</span></li>
+              ))}
+            </ul>
+          </>)}
           <button onClick={onBack} className="btn-primary">Back to the list</button>
         </div>
       </div>
@@ -418,7 +426,24 @@ function ItemSheet({ itemId, onBack }) {
 
             {/* The card, what stops it, and the one button */}
             <div className="lg:col-span-2 space-y-4">
-              {f && (
+              {p.fg && p.fgChecks && f && (
+                <div className="card divide-y text-sm">
+                  <div className="px-3 py-2 bg-indigo-50 text-xs uppercase tracking-wide text-indigo-700 rounded-t-xl">Finished Goods — final checks on the sheet</div>
+                  {[
+                    ['Resistance', `${Number(f.ohms).toFixed(2)} Ω ± ${p.fgChecks.ohmsTolPct}% (${Number(f.ohmsMin).toFixed(2)} – ${Number(f.ohmsMax).toFixed(2)})`],
+                    ['HV test', `${p.fgChecks.hvVolts} V AC · ${p.fgChecks.hvSeconds / 60} minute`],
+                    ['Megger', `at least ${p.fgChecks.meggerMinMohm} MΩ at ${p.fgChecks.meggerVoltsDc} V DC`],
+                    ['From the store', p.store?.row ? `${p.store.row.drawingNo} · ${p.store.row.qtyAvailable} in the store${p.store.from ? ` · ESB / nut as ${p.store.from.order}` : ''}` : 'no store row found'],
+                    ['Job card', 'none — make the Inventory Job Card on the order'],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex gap-3 px-3 py-1.5">
+                      <span className="w-28 flex-shrink-0 text-gray-500">{k}</span>
+                      <span className="font-mono text-gray-800 break-words">{v}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {f && !p.fg && (
                 <div className="card divide-y text-sm">
                   <div className="px-3 py-2 bg-gray-50 text-xs uppercase tracking-wide text-gray-500 rounded-t-xl">What the job card will say</div>
                   {[
@@ -442,7 +467,7 @@ function ItemSheet({ itemId, onBack }) {
                 </div>
               )}
 
-              <Rollers onSaved={() => { setDirty(true); preview(answers); }} />
+              {!p.fg && <Rollers onSaved={() => { setDirty(true); preview(answers); }} />}
 
               {p.blocks?.length > 0 && (
                 <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -470,7 +495,7 @@ function ItemSheet({ itemId, onBack }) {
 
               {error && <p className="text-red-600 text-sm bg-red-50 px-3 py-2 rounded-lg">{error}</p>}
               <button className="btn-primary w-full justify-center py-3" disabled={!canApprove} onClick={() => setConfirming(true)}>
-                <CheckCircle2 size={16} /> Approve drawing &amp; make job card{cardCount > 1 ? `s (${cardCount})` : ''}
+                <CheckCircle2 size={16} /> {p.fg ? 'Approve drawing' : <>Approve drawing &amp; make job card{cardCount > 1 ? `s (${cardCount})` : ''}</>}
               </button>
               {p.status === 'needs_answer' && <p className="text-xs text-red-600 -mt-2">Answer the questions marked in red first.</p>}
             </div>
@@ -480,11 +505,19 @@ function ItemSheet({ itemId, onBack }) {
 
       <Modal open={confirming} onClose={() => !approving && setConfirming(false)} title="Approve this drawing?" size="sm">
         <div className="space-y-3 text-sm text-gray-700">
-          <p>
-            Put <span className="font-semibold">{o.drawingNumber}</span> on <span className="font-semibold">{o.orderCode}</span> as an approved drawing
-            and make <span className="font-semibold">{cardCount} job card{cardCount > 1 ? 's' : ''}</span>: {(f?.names || []).join(', ')}.
-          </p>
-          <p className="text-gray-500">Total length {f?.totalLengthIn}" · cold zone {f?.coldZoneBigIn}" / {f?.coldZoneSmallIn}" · {f?.gauge} SWG · sheet {p.sheetCode}. A job card once made is not changed later.</p>
+          {p.fg ? (<>
+            <p>
+              Put the Finished Goods sheet for <span className="font-semibold">{o.drawingNumber}</span> on <span className="font-semibold">{o.orderCode}</span> as an approved drawing.
+              No job card is made — the Inventory Job Card is made on the order, as before.
+            </p>
+            <p className="text-gray-500">Final checks {Number(f?.ohmsMin).toFixed(2)} – {Number(f?.ohmsMax).toFixed(2)} Ω · HV {p.fgChecks?.hvVolts} V AC · megger at least {p.fgChecks?.meggerMinMohm} MΩ · sheet {p.sheetCode}.</p>
+          </>) : (<>
+            <p>
+              Put <span className="font-semibold">{o.drawingNumber}</span> on <span className="font-semibold">{o.orderCode}</span> as an approved drawing
+              and make <span className="font-semibold">{cardCount} job card{cardCount > 1 ? 's' : ''}</span>: {(f?.names || []).join(', ')}.
+            </p>
+            <p className="text-gray-500">Total length {f?.totalLengthIn}" · cold zone {f?.coldZoneBigIn}" / {f?.coldZoneSmallIn}" · {f?.gauge} SWG · sheet {p.sheetCode}. A job card once made is not changed later.</p>
+          </>)}
           <div className="flex gap-3 pt-1">
             <button className="btn-secondary flex-1 justify-center" disabled={approving} onClick={() => setConfirming(false)}>Cancel</button>
             <button className="btn-primary flex-1 justify-center" disabled={approving} onClick={approve}>{approving ? 'Saving…' : 'Approve'}</button>

@@ -104,6 +104,10 @@ function resolveFitting(spec) {
 function renderUTypeSheet(spec) {
   const { item, tube, shape, geo, card, parts, notes, tb } = spec;
   const out = [];
+  // A Finished Goods sheet (owner, 24 Dec 2026): the finished heater with its
+  // fixtures and the final checks; how it was made (cold zone, heated zone,
+  // coil section, roller, cut) is left off.
+  const FG = !!spec.fgChecks;
   const W = 420, H = 297;
   const fit = resolveFitting(spec);
   const sz = partSizes(tube.diaMm, fit.nipple);
@@ -532,9 +536,11 @@ function renderUTypeSheet(spec) {
   }
   out.push(K.path(uPath, { stroke: C.sheath, sw: tube.diaMm * s, cap: 'butt' }));
   out.push(K.path(uPath, { stroke: C.heated, sw: tube.diaMm * s - 0.55, cap: 'butt' }));
-  out.push(K.line(X0, yT, X0 + czBig, yT, { w: tube.diaMm * s - 0.55, color: C.cold }));
-  out.push(K.line(X0, yB, X0 + czSmall, yB, { w: tube.diaMm * s - 0.55, color: C.cold }));
-  for (const [x, y] of [[X0 + czBig, yT], [X0 + czSmall, yB]]) { out.push(K.line(x, y - r - 0.8, x, y + r + 0.8, { w: 0.3 })); noteSeg(x, y - r - 0.8, x, y + r + 0.8); }
+  if (!FG) {
+    out.push(K.line(X0, yT, X0 + czBig, yT, { w: tube.diaMm * s - 0.55, color: C.cold }));
+    out.push(K.line(X0, yB, X0 + czSmall, yB, { w: tube.diaMm * s - 0.55, color: C.cold }));
+    for (const [x, y] of [[X0 + czBig, yT], [X0 + czSmall, yB]]) { out.push(K.line(x, y - r - 0.8, x, y + r + 0.8, { w: 0.3 })); noteSeg(x, y - r - 0.8, x, y + r + 0.8); }
+  }
   noteBox(X0, yT - r, Xb, yT + r, true); noteBox(X0, yB - r, Xb, yB + r, true);
   out.push(...finEls);
   if (broken) {
@@ -603,7 +609,8 @@ function renderUTypeSheet(spec) {
   const extraIn = Math.round((Number(totalStr) - 2 * Number(shape.uLengthIn)) * 100) / 100;
   const tubeSum = typeof spec.r1?.formula === 'string' && spec.r1.formula ? spec.r1.formula
     : Math.abs(extraIn) >= 0.01 ? `2 × ${String(shape.uLengthIn)}" ${extraIn > 0 ? '+' : '−'} ${fmt(Math.abs(extraIn))}"` : `2 × ${String(shape.uLengthIn)}"`;
-  let uLabel = r1Mode === 'b' || r1Mode === '2u'
+  let uLabel = FG ? `${n1(shape.uLengthMm)} U LENGTH "${shape.uLabel}" — END TO END`
+    : r1Mode === 'b' || r1Mode === '2u'
     ? `${n1(shape.uLengthMm)} U LENGTH "${shape.uLabel}" — AS IT COMES OUT OF THE ${totalStr}" (${tubeSum}) TUBE`
     : `${n1(shape.uLengthMm)} (${String(shape.uLengthIn)}") U LENGTH "${shape.uLabel}" — END OF THE TUBE TO THE FAR END OF THE U`;
   if (K.textWidth(uLabel, 2.7) > xOuter - X0 - 3) uLabel = `${n1(shape.uLengthMm)} U LENGTH "${shape.uLabel}"`;
@@ -615,8 +622,10 @@ function renderUTypeSheet(spec) {
   let czLabel = `${n1(card.coldZoneBigIn * 25.4)} (${card.coldZoneBigIn}") COLD ZONE`;
   if (s < 0.5) czLabel = [czLabel, `${card.coldZoneBigIn}" COLD ZONE`, `${card.coldZoneBigIn}"`].find(t => t.length * 0.56 * 1.9 <= czBig - 1.5) || `${card.coldZoneBigIn}"`;
   const czSize = Math.max(1.9, Math.min(2.6, (czBig - 1.5) / (czLabel.length * 0.56)));
-  out.push(K.dimH(X0, X0 + czBig, yCZ, czLabel, { fromY1: yT - r, fromY2: yT - r, size: Math.round(czSize * 100) / 100 }));
-  noteSeg(X0 + czBig, yT - r - 0.8, X0 + czBig, yCZ + 1.2);
+  if (!FG) {
+    out.push(K.dimH(X0, X0 + czBig, yCZ, czLabel, { fromY1: yT - r, fromY2: yT - r, size: Math.round(czSize * 100) / 100 }));
+    noteSeg(X0 + czBig, yT - r - 0.8, X0 + czBig, yCZ + 1.2);
+  }
   out.push(K.dimH(X0 - pinOut, X0, yPin, '25.4 (1") PIN OUT', { fromY1: yB + 1, fromY2: yB + r, above: false, size: 2.5 }));
   // Right of the bend: past the bracket's foot when there is one (callouts keep clear of it).
   const xClr = BR ? Math.max(xOE, xOuter + footPast) : xOE;
@@ -690,7 +699,7 @@ function renderUTypeSheet(spec) {
   { const w = K.textWidth(insideLabel, 2.2); noteBox(xg - 0.9 - 0.72 * 2.2, Yc - w / 2, xg - 0.9 + 0.2 * 2.2, Yc + w / 2); }
   // On a finned heater there is no room between the legs' fins for the
   // inner mark: the cut goes through both legs.
-  for (const y of FN ? [yT - rE - 3.2, yB + rE + 3.2] : [yT - r - 3.2, yT + r + 3.2]) {
+  for (const y of FG ? [] : FN ? [yT - rE - 3.2, yB + rE + 3.2] : [yT - r - 3.2, yT + r + 3.2]) {
     out.push(K.line(xt, y - 1.6, xt, y + 1.6, { w: 0.35 }));
     out.push(K.line(xt, y, xt - 3, y, { w: 0.25 }), K.arrowhead(xt - 3, y, Math.PI, { len: 1.4, half: 0.5, color: '#111' }));
     out.push(K.text(xt + 1.2, y + (y < yT ? -0.6 : 2.4), 'T', { size: 2.5, weight: 700 }));
@@ -734,8 +743,10 @@ function renderUTypeSheet(spec) {
   }
   const czLines = [`COLD ZONE ${card.coldZoneBigIn}" (${n1(card.coldZoneBigIn * 25.4)}) EACH LEG — NO COIL`, `PIN ${card.pinStudsIn}": ${card.pinStudsIn - 1}" IN THE TUBE + 1" OUT`];
   const czTxtEnd = X0 + czSmall + 8 + Math.max(...czLines.map(textW));
-  out.push(K.leader(X0 + czSmall * 0.55, yB + r, X0 + czSmall + 8, yR2, czLines, { size: 2.4 }));
-  noteSeg(X0 + czSmall * 0.55, yB + r, X0 + czSmall + 8, yR2);
+  if (!FG) {
+    out.push(K.leader(X0 + czSmall * 0.55, yB + r, X0 + czSmall + 8, yR2, czLines, { size: 2.4 }));
+    noteSeg(X0 + czSmall * 0.55, yB + r, X0 + czSmall + 8, yR2);
+  }
   // The heated-zone leader must not cut through the cold-zone label on a short U.
   let xh = X0 + czMax + heatedPaper * 0.485, xhl = xh + 6;
   if (xh < X0 + czSmall + 30 && X0 + czSmall + 30 < Xb - 4) { xh = X0 + czSmall + 30; xhl = xh + 6; }   // clear of SMALL END
@@ -755,10 +766,12 @@ function renderUTypeSheet(spec) {
     if (xh >= czTxtEnd + 2) xhl = xh;
     if (xhl + hW > RIGHT && xhl - hW > X0 + 22) hSide = 'left';
   }
-  out.push(K.leader(xh, yB + r, xhl, yH, hTxt, { size: 2.4, side: hSide }));
-  noteSeg(xh, yB + r, xhl, yH);
+  if (!FG) {
+    out.push(K.leader(xh, yB + r, xhl, yH, hTxt, { size: 2.4, side: hSide }));
+    noteSeg(xh, yB + r, xhl, yH);
+  }
   const ra = Math.PI / 6;
-  const rTxt = `R${n1(geo.rCL)} CL · ROLLER ${rollerTxt}`;
+  const rTxt = FG ? `R${n1(geo.rCL)} CL` : `R${n1(geo.rCL)} CL · ROLLER ${rollerTxt}`;
   // Left of the bend, beside the cold-zone label; a short U leaves no room there,
   // so right of the bend — unless that runs into the table, then left of the
   // bend one row up, clear of the two leaders that cross that row.
@@ -1035,7 +1048,10 @@ function renderUTypeSheet(spec) {
   out.push(K.dimH(pinEndX, xm, 172, '25.4 (1")', { fromY1: ya + pinR, fromY2: ya + tubeR, above: false, size: 2.3 }));
   // With the ESB's true size: what it is, and its size. A third line says
   // what lies past the view's break: the bracket, where the fins start.
-  const pinTxt = [`PIN ${card.pinStudsIn - 1}" (${n1((card.pinStudsIn - 1) * 25.4)}) IN THE TUBE, SPOT WELDED`,
+  const pinTxt = FG
+    ? ['PIN AND ESB AS MADE — ALREADY ON THE HEATER',
+      !esbG ? 'ESB SPIGOT SHOWN DASHED' : `ESB: CERAMIC BEAD ${fmt(esbG.t + (esbG.spigot ? esbG.spigot.t : 0))} LONG, Ø${fmt(esbG.h)}${esbG.spigot ? ' (SPIGOT DASHED)' : ''}`]
+    : [`PIN ${card.pinStudsIn - 1}" (${n1((card.pinStudsIn - 1) * 25.4)}) IN THE TUBE, SPOT WELDED`,
     !esbG ? 'TO THE COIL AT St 4 · ESB SPIGOT SHOWN DASHED'
       : `TO THE COIL AT St 4 · ${esbStdCode && PS[esbStdCode] ? `${esbStdCode} (NOT ON THE LIST)` : 'ESB'}: CERAMIC BEAD ${fmt(esbG.t + (esbG.spigot ? esbG.spigot.t : 0))} LONG, Ø${fmt(esbG.h)}${esbG.spigot ? ' (SPIGOT DASHED)' : ''}`];
   {
@@ -1099,7 +1115,7 @@ function renderUTypeSheet(spec) {
     if (BR && !isNipple) {
       out.push(K.text(xm + 7, yl, `bracket · ${stageOf('bracket')} · clamped in its slots`, { size: 2.1, weight: 700, color: C.blue }));
       out.push(K.text(xm + 7, yl + 2.9, `at ${fmt(BR.fromEnd)}${inchOf(BR.fromEnd)} from the tube end${brInView ? '' : ', past this view'}`, { size: 1.9, color: C.blue }));
-    } else out.push(K.text(xm + 7, yl, `${letters[li++]} · ${what} · ${stageOf(fit.tube[0])}${isNipple ? '' : ' (before the ESB)'}`, { size: 2.1, weight: 700, color: C.blue }));
+    } else out.push(K.text(xm + 7, yl, `${letters[li++]} · ${what} · ${stageOf(fit.tube[0])}${isNipple ? '' : FG ? ' (on the legs)' : ' (before the ESB)'}`, { size: 2.1, weight: 700, color: C.blue }));
   }
   const halfOf = (rl) => (rl === 'hvpin' ? sz.hvpin.h * sE / 2 : partHalfH(rl, sE));
   const steps = [{ x: xm - esbW / 2, role: 'esb', name: esbName, hh: esbG ? (esbG.h * sD) / 2 : tubeR + 1 },
@@ -1127,6 +1143,38 @@ function renderUTypeSheet(spec) {
     else out.push(K.balloon(st.x, ye - 15.5, no(st.role), { r: 2.3 }));
   }
 
+  if (FG) {
+    // ── Finished Goods: FINAL CHECKS where the coil section stands, and the
+    // box the floor reads first with the finished sizes (owner, 24 Dec 2026) ──
+    const fc = spec.fgChecks;
+    const bx = 174, bw = 96, by = 131;
+    const rowsFc = [
+      ['RESISTANCE', `${fc.ohms} Ω ± ${fc.tolPct}%`, `ACCEPT ${fc.ohmsMin} – ${fc.ohmsMax} Ω · FG STAGE 2`],
+      ['HV TEST', `${fc.hvVolts} V AC · ${fc.hvSeconds / 60} MINUTE`, 'TERMINALS TO SHEATH, NO BREAKDOWN · LIGHT CHECK · FG STAGE 2'],
+      ['MEGGER (IR)', `≥ ${fc.meggerMinMohm} MΩ AT ${fc.meggerVoltsDc} V DC`, 'TERMINALS TO SHEATH · FG STAGE 3'],
+    ];
+    const head = 7.5, rh = 13;
+    out.push(K.rect(bx, by, bw, head, { fill: '#1f3a68', stroke: '#1a1a1a', sw: 0.5 }));
+    out.push(K.text(bx + bw / 2, by + 5.1, 'FINAL CHECKS — EVERY HEATER BEFORE DISPATCH', { size: 2.7, anchor: 'middle', weight: 700, color: '#fff' }));
+    rowsFc.forEach(([label, value, sub], i) => {
+      const y0 = by + head + i * rh;
+      out.push(K.rect(bx, y0, bw, rh, { stroke: '#1a1a1a', sw: 0.4 }), K.line(bx + 25, y0, bx + 25, y0 + rh, { w: 0.25 }));
+      out.push(K.text(bx + 2, y0 + 7.8, label, { size: K.fitSize(label, 21.5, 2.9, 700), weight: 700, color: K.NAVY }));
+      out.push(K.text(bx + 27, y0 + 6.4, value, { size: K.fitSize(value, bw - 29, 4.2, 700), weight: 700 }));
+      out.push(K.text(bx + 27, y0 + 10.9, sub, { size: K.fitSize(sub, bw - 29, 2.1, 400, 1.5), color: '#444' }));
+    });
+    out.push(K.text(bx + 2, by + head + 3 * rh + 4, 'Write each reading on the Inventory Job Card. A heater outside any limit is not dispatched.', { size: K.fitSize('Write each reading on the Inventory Job Card. A heater outside any limit is not dispatched.', bw - 4, 2.1, 400, 1.5), color: '#444' }));
+    // The box the floor reads first: the finished sizes and the fixtures.
+    out.push(K.rect(174, 196, 96, 40, { stroke: '#1a1a1a', sw: 0.5 }));
+    const uTxt = /^\d+(\.\d+)?U$/i.test(String(shape.uLabel || '')) ? `U LENGTH = ${fmt(shape.uLengthIn)} INCH` : `U LENGTH = ${String(shape.uLabel).toUpperCase()}`;
+    out.push(K.text(177, 205, uTxt, { size: K.fitSize(uTxt, 62, 4.4, 700), weight: 700 }));
+    out.push(K.text(267, 205, `(${n1(shape.uLengthMm)} mm end to end)`, { size: 2.2, anchor: 'end' }));
+    out.push(K.text(177, 213, `DIAMETER = ${tube.diaMm} MM · ${fmt(insideMm)} INSIDE`, { size: 3.6, weight: 700 }));
+    out.push(K.text(177, 221, 'FIXTURES FITTED AT FG STAGE 1 (NUT WASHER)', { size: K.fitSize('FIXTURES FITTED AT FG STAGE 1 (NUT WASHER)', 90, 3.0, 700), weight: 700, color: C.blue }));
+    const tnF = String(spec.terminalNote || '');
+    out.push(K.text(177, 228, tnF, { size: K.fitSize(tnF, 90, tnF.length > 40 ? 2.3 : 2.8, 700), weight: 700, color: toConfirm ? C.red : '#1a1a1a' }));
+    out.push(K.text(177, 233.5, 'Ready-made heaters from the Finished Goods store — nothing on this sheet is made again.', { size: 2.0, color: '#444' }));
+  } else {
   // ── Section T–T, scale 4:1 (3:1 on Ø11) ──
   // On a finned heater the fins' OD ring is drawn round the sheath beyond the
   // cut, at the largest scale that keeps it inside the view (3:2 for a 28.5 OD,
@@ -1187,14 +1235,15 @@ function renderUTypeSheet(spec) {
   const tn = String(spec.terminalNote || '');
   out.push(K.text(177, 228, tn, { size: K.fitSize(tn, 90, tn.length > 40 ? 2.3 : 2.8, 700), weight: 700, color: toConfirm ? C.red : '#1a1a1a' }));
   out.push(K.text(177, 233.5, `Job card adds 0.7" (${n2(card.totalLengthIn)}") and cuts ${n2(card.cuttingLengthIn)}" (${n1(card.cuttingLengthMm)} mm) before draw.`, { size: 2.0, color: '#444' }));
+  }
 
   // ── Right column: element table, then parts and material by stage ──
-  const T1 = K.table(276, 29, [37, 95], card.rows, { title: `ELEMENT — EACH (${item.qty} NOS)`, rowH: 5.6, size: 2.35 });
+  const T1 = K.table(276, 29, [37, 95], card.rows, { title: FG ? `FINISHED HEATER — EACH (${item.qty} NOS)` : `ELEMENT — EACH (${item.qty} NOS)`, rowH: 5.6, size: 2.35 });
   out.push(T1.svg);
   const y2 = 29 + T1.height + 4;
   // A long list drops the Hindi line, then the Gujarati, rather than run into the title block.
   const rowsFor = (lines) => parts.map(p => [String(p.no), p.stage, [p.line1, ...(lines >= 2 ? [p.gu] : []), ...(lines >= 3 ? [p.hi] : [])], p.perPc, p.forOrder]);
-  const t2opts = { title: `PARTS AND MATERIAL BY STAGE — FOR ${item.qty} NOS`, head: ['#', 'Used at', 'Part (inventory)', 'Per pc', `For ${item.qty}`], size: 2.2, rowH: 5, boldFirstLine: true, align: ['middle', 'start', 'start', 'end', 'end'] };
+  const t2opts = { title: FG ? `PINS AND FIXTURES — FOR ${item.qty} NOS` : `PARTS AND MATERIAL BY STAGE — FOR ${item.qty} NOS`, head: ['#', FG ? 'Where' : 'Used at', 'Part (inventory)', 'Per pc', `For ${item.qty}`], size: 2.2, rowH: 5, boldFirstLine: true, align: ['middle', 'start', 'start', 'end', 'end'] };
   let T2 = null;
   for (const lines of [3, 2, 1]) { T2 = K.table(276, y2, [6.5, 21, 67.5, 18.5, 18.5], rowsFor(lines), t2opts); if (y2 + T2.height <= 236) break; }
   // Still too long (fins, brackets and a heavy pin or a nipple set): one line a
@@ -1275,7 +1324,7 @@ function renderUTypeSheet(spec) {
   out.push(K.text(tx + 2, ty + 4.6, 'PEENA HEAT ELEMENTS LLP', { size: 3.2, weight: 700, color: K.NAVY }));
   out.push(K.text(tx + 2, ty + 7.9, 'Santej, Gandhinagar, Gujarat – 382721 · www.phe.co.in', { size: 1.8, color: '#444' }));
   out.push(K.text(tx + 135, ty + 2.6, 'STATUS', { size: 1.5, anchor: 'middle', color: '#666' }));
-  const forProduction = /^FOR PRODUCTION/.test(String(tb.status));
+  const forProduction = /^FOR (PRODUCTION|DISPATCH)/.test(String(tb.status));
   out.push(K.text(tx + 135, ty + 5.6, String(tb.status).split(' — '), { size: 1.95, anchor: 'middle', weight: 700, color: forProduction ? C.green : C.red }));
   out.push(K.rect(tx, ty + 9, tw, 9, { sw: 0.3 }));
   out.push(K.text(tx + 2, ty + 15.2, spec.title, { size: 3.1, weight: 700 }));
