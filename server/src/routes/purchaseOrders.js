@@ -1217,9 +1217,23 @@ router.put('/:id/items/:itemId/unreceive', authenticate, authorize('owner'), asy
     if (!item) return res.status(404).json({ error: 'Item not found' });
     if (!item.received) return res.status(400).json({ error: 'This item is not received' });
     if (item.qc_status) return res.status(400).json({ error: 'QC has already inspected this item — it cannot be un-received' });
+    // Stock goes in only when QC passes a line, and the line records what it
+    // put in (stock_qty_in). The lot table has no line link — only PO + item —
+    // so a lot blocks only when no OTHER line of the same item on this PO has
+    // been through QC; otherwise the lots are that line's. (Owner, 25 Dec 2026:
+    // P PHE 63's balance of 55 flanges was refused because the first 45 of the
+    // same flange were already in stock.)
+    const SAME_ITEM_IN = 'Stock from this item is already in inventory — it cannot be un-received';
+    if (Number(item.stock_qty_in) > 0) return res.status(400).json({ error: SAME_ITEM_IN });
     const lots = await db.get('SELECT COUNT(*)::int AS n FROM inventory_fifo_lots WHERE po_id=$1 AND item_id=$2',
       [po.id, item.inventory_item_id || 0]);
-    if (lots?.n > 0) return res.status(400).json({ error: 'Stock from this item is already in inventory — it cannot be un-received' });
+    if (lots?.n > 0) {
+      const sibling = await db.get(
+        `SELECT COUNT(*)::int AS n FROM purchase_order_items
+          WHERE po_id=$1 AND inventory_item_id=$2 AND id<>$3 AND qc_status IS NOT NULL`,
+        [po.id, item.inventory_item_id || 0, item.id]);
+      if (!sibling?.n) return res.status(400).json({ error: SAME_ITEM_IN });
+    }
     // A transport bill posted at receive is a real Account-Statement entry paid
     // to a transporter, and it is not linked to the PO — so the block has to be
     // on whether that ENTRY still exists, not on the cost recorded here.
