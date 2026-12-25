@@ -209,6 +209,8 @@ async function applyMaterialDeductions(db, jobCardId, stageNo, isDone, userId) {
   // tube or filling by stage (owner, 8 Oct 2026). Its stage 4 is "Ready", not
   // the coil stage of a production card.
   if (jc.is_fg) return;
+  // A 6 mm heater takes no coil, tube, MgO or PVC bush (owner, 25 Dec 2026; lib/bom.js).
+  if (await require('./bom').itemTakesNoInventory(db, await resolveJobCardItemId(db, jc))) return;
   const orderCode = jc.order_code || `Order #${jc.order_id}`;
   const qty = Number(jc.qty) || 0;
   const detail = `${orderCode}${jc.drawing_no ? ` · ${jc.drawing_no}` : ''} · JC ${jc.job_card_no}`;

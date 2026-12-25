@@ -113,7 +113,24 @@ function bomFamily(orderType) {
 // Whatever design does add still deducts as on any order. A replacement for an
 // order made wrongly in production still needs its list. order: an orders row
 // (its replacement_query_id).
-const bomOptional = (order) => !!order?.replacement_query_id;
+const bomOptional = (order, item = null) => !!order?.replacement_query_id || noInventoryItem(item);
 
-module.exports = { bomOptional, scaleBomQty, isPieceLine, isSuspectLine, perPiece, normUnit, PIECE_UNITS,
+// 6 mm heaters take no inventory at all (owner, 25 Dec 2026: "6mm heaters will
+// not use any inventory" — "i dont even [want] to add inventory to 6mm
+// heaters"). Such an item has no list and none can be put on it; its job card
+// is made without one; no stage, Spot, Brazing, Nut Washer, last stage or
+// Inventory QC takes anything from stock for it. item: an order_items row (its
+// tube_diameter).
+const NO_INVENTORY_DIAMETERS = [6];
+const NO_INVENTORY_MSG = '6 mm heaters take no inventory — no inventory list is added for them.';
+function noInventoryItem(item) {
+  const d = parseFloat(String(item?.tube_diameter ?? '').replace(/[^0-9.]/g, ''));
+  return NO_INVENTORY_DIAMETERS.includes(d);
+}
+async function itemTakesNoInventory(db, itemId) {
+  if (!itemId) return false;
+  return noInventoryItem(await db.get('SELECT tube_diameter FROM order_items WHERE id=$1', [itemId]));
+}
+
+module.exports = { bomOptional, noInventoryItem, itemTakesNoInventory, NO_INVENTORY_DIAMETERS, NO_INVENTORY_MSG, scaleBomQty, isPieceLine, isSuspectLine, perPiece, normUnit, PIECE_UNITS,
   BOM_FAMILIES, BOM_FAMILY_LABEL, ORDER_TYPE_LABEL, bomFamily };

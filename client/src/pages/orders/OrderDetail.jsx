@@ -10,7 +10,7 @@ import InventoryEditModal from '../../components/InventoryEditModal';
 import HeaterFittingsPicker, { FittingsText } from '../../components/HeaterFittings';
 import { isBrazedHeater, normalizeFittings, fittingsChosen } from '../../lib/heaterFittings';
 import TerminalPinsBox, { TERMINAL_ROLES } from '../../components/TerminalPinsBox';
-import { fmtDate, fmtDateTime, ACTIVITY_ICONS, ROLE_COLORS, ROLE_LABELS, transliterateHindi, transliterateGujarati, ORDER_TYPE_COLORS, orderTypeLabel, reuseListNote, TERMINAL_GROUPS } from '../../lib/utils';
+import { fmtDate, fmtDateTime, ACTIVITY_ICONS, ROLE_COLORS, ROLE_LABELS, transliterateHindi, transliterateGujarati, ORDER_TYPE_COLORS, orderTypeLabel, reuseListNote, TERMINAL_GROUPS, noInventoryItem } from '../../lib/utils';
 import { printJobCardSlip } from '../../lib/printJobCardSlip';
 import { splitQuantity, MAX_CARD_QTY, SPLIT_MARKER } from '../../lib/jobCardSplit';
 import { compressImages } from '../../lib/compressImage';
@@ -509,7 +509,7 @@ export default function OrderDetail() {
                           <div className="flex items-center gap-1.5 mb-1">
                             <Package size={11} className="text-gray-400" />
                             <span className="text-xs text-gray-400">Inventory</span>
-                            {canEditInventory && (
+                            {canEditInventory && (!noInventoryItem(item) || item.inventory_items?.length > 0) && (
                               <button className="text-xs text-brand-600 hover:underline ml-1"
                                 onClick={() => setInvEditItem(item)}>
                                 {item.inventory_items?.length ? 'Edit' : 'Add'}
@@ -559,7 +559,9 @@ export default function OrderDetail() {
                               })}
                             </div>
                           ) : (
-                            <span className="text-xs text-gray-400 italic">{order.replacement_query_id
+                            <span className="text-xs text-gray-400 italic">{noInventoryItem(item)
+                              ? 'None — 6 mm heaters take no inventory.'
+                              : order.replacement_query_id
                               ? 'None — optional on a replacement for a customer query (it can use the material sent back).'
                               : 'None selected yet — added with the drawing.'}</span>
                           )}
@@ -1135,7 +1137,7 @@ export default function OrderDetail() {
         <InventoryEditModal orderId={id}
           item={invEditItem}
           fgOrder={isFG}
-          inventoryOptional={!!order.replacement_query_id}
+          inventoryOptional={!!order.replacement_query_id || noInventoryItem(invEditItem)}
           onClose={() => setInvEditItem(null)}
           onDone={() => { setInvEditItem(null); load(); }}
         />

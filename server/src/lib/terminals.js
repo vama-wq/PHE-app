@@ -61,6 +61,7 @@ const EDIT_ROLES = ['design', 'admin', 'owner'];
 const OK_ROLES = ['owner', 'design'];
 
 // Finished goods: the pins are inside the heater already.
+const { noInventoryItem } = require('./bom');
 const noTerminals = (card) => !!card?.is_fg || card?.order_type === 'finished_goods';
 
 // A card past the point where pins are issued: its last stage is taken, or it
@@ -243,7 +244,7 @@ async function readTerminals(db, cardId) {
 async function itemFor(db, card) {
   const { resolveJobCardItemId } = require('./inventoryDeduction');
   const itemId = await resolveJobCardItemId(db, card);
-  const item = itemId ? await db.get('SELECT id, drawing_number, quantity FROM order_items WHERE id=$1', [itemId]) : null;
+  const item = itemId ? await db.get('SELECT id, drawing_number, quantity, tube_diameter FROM order_items WHERE id=$1', [itemId]) : null;
   return { itemId, item, itemQty: Number(item?.quantity) || 0 };
 }
 
@@ -256,7 +257,8 @@ async function itemFor(db, card) {
 // hand for the card are left exactly as design set them.
 async function ensureTerminals(db, card, { seed = true } = {}) {
   const { itemId, item, itemQty } = await itemFor(db, card);
-  if (noTerminals(card)) return { rows: [], lines: [], item, itemQty, from: null, missing: [] };
+  // A 6 mm heater takes no inventory, terminal pins included (owner, 25 Dec 2026; lib/bom.js).
+  if (noTerminals(card) || noInventoryItem(item)) return { rows: [], lines: [], item, itemQty, from: null, missing: [], noPins: true };
   const lines = await listTerminalLines(db, itemId, card, itemQty);
   let rows = await readTerminals(db, card.id);
   if (!seed || pastPins(card)) return { rows, lines, item, itemQty, from: null, missing: [] };
@@ -320,7 +322,9 @@ async function checkTerminals(db, jc, { notify = true } = {}) {
   const card = await db.get(
     `SELECT jc.*, o.order_type FROM job_cards jc JOIN orders o ON o.id = jc.order_id WHERE jc.id=$1`, [jc.id]);
   if (!card) return { rows: [], lines: [], short: [], held: false, ok: null };
-  const { rows, lines, item, itemQty, from, missing } = await ensureTerminals(db, card);
+  const { rows, lines, item, itemQty, from, missing, noPins: sixMm } = await ensureTerminals(db, card);
+  // No pins at all: a finished-goods card, or a 6 mm heater (lib/bom.js).
+  const noPins = noTerminals(card) || !!sixMm;
   // The group the job card's pins come from (26 Oct 2026), shown with them.
   const pinGroup = await cardPinGroup(db, card);
   // Pins not set (owner, 8 Oct 2026): an uploaded job card names none, so
@@ -328,7 +332,7 @@ async function checkTerminals(db, jc, { notify = true } = {}) {
   // card asks for a pin stock has no item for and design has not picked one.
   const past = pastPins(card);
   const designSet = rows.some(r => r.source === 'design' || Number(r.rework_qty) > 0);
-  const unset = newRule(card) && !past && !noTerminals(card) && rows.length === 0;
+  const unset = newRule(card) && !past && !noPins && rows.length === 0;
   const missingNow = past || designSet ? [] : (missing || []);
   // A pin whose list line takes part of it from the REWORK BIN needs only the
   // rest from stock: the last-stage take draws the bin first (takeTerminalRows
@@ -352,7 +356,7 @@ async function checkTerminals(db, jc, { notify = true } = {}) {
   };
   // What stock this card can count on: on an app-picked card, what the cards
   // made before it leave (9 Oct 2026); otherwise today's stock as before.
-  const pinsByApp = newRule(card) && !past && !noTerminals(card);
+  const pinsByApp = newRule(card) && !past && !noPins;
   const walk = pinsByApp ? await stockForCard(db, card, item?.id, rows) : null;
   const cover = walk ? walk.cover : null;
   const stockFor = (r) => cover ? cover[r.inventory_item_id] : Number(r.current_stock);
@@ -404,7 +408,8 @@ async function checkTerminals(db, jc, { notify = true } = {}) {
     // the change can only happen at Inventory QC"). Only where there is nothing
     // to read — an uploaded job card, or a pin the card names that stock has
     // no item for — does design choose them, before Spot.
-    pickable: !past && (!newRule(card) || from === null || (missing || []).length > 0),
+    pickable: !noPins && !past && (!newRule(card) || from === null || (missing || []).length > 0),
+    no_terminals: noPins,
     last_stage_taken_at: card.last_stage_taken_at,
     pins_taken_at: card.pins_taken_at || null,
   };

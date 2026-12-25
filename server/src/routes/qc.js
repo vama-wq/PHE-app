@@ -880,6 +880,8 @@ router.post('/:id/inventory/adjust', authenticate, authorize('design', 'owner', 
       const orderCode = card.order_code || `Order #${card.order_id}`;
       const itemId = await resolveJobCardItemId(tx, card);
       const item = itemId ? await tx.get('SELECT id, drawing_number, tube_material, tube_diameter FROM order_items WHERE id=$1', [itemId]) : null;
+      // A 6 mm heater takes no inventory (owner, 25 Dec 2026; lib/bom.js): Inventory QC changes no stock for it.
+      if (require('../lib/bom').noInventoryItem(item)) throw httpError(400, `${require('../lib/bom').NO_INVENTORY_MSG} Inventory QC has nothing to change for this card — press Inventory QC done.`);
       const where = `${orderCode}${item?.drawing_number ? ` · ${item.drawing_number}` : ''}`;
       const held = isHeldCard(card);
 

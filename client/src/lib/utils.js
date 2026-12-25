@@ -297,6 +297,12 @@ export function transliterateGujarati(text) {
 export const PINS_FROM_CARD_AFTER_ORDER_ID = 452;
 export const pinsFromCard = (orderId) => Number(orderId) > PINS_FROM_CARD_AFTER_ORDER_ID;
 
+// 6 mm heaters take no inventory at all (owner, 25 Dec 2026; server lib/bom.js):
+// no inventory list is asked for or can be added, and nothing is taken from stock.
+export const NO_INVENTORY_NOTE = '6 mm heater — takes no inventory. No inventory list is added for it.';
+export const noInventoryItem = (item) =>
+  [6].includes(parseFloat(String(item?.tube_diameter ?? '').replace(/[^0-9.]/g, '')));
+
 // Terminal pin groups (owner, 26 Oct 2026) — the same list as the server's
 // lib/terminalGroups.js. Every 'Terminal Pin' item names its group, chosen when
 // it is added; a job card picks its pins from one group only.

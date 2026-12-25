@@ -14,7 +14,7 @@ const { MAX_CARD_QTY, splitQuantity, allocateCardNumbers, takenNumbersFor, descr
 const { buildDraft, draftQuestions } = require('../lib/jobCardDraft');
 const { render: renderJobCard, renderParts } = require('../lib/jobCardRender');
 const TG = require('../lib/terminalGroups');
-const { bomOptional } = require('../lib/bom');
+const { bomOptional, itemTakesNoInventory } = require('../lib/bom');
 // The pin type a card names (owner, 26 Oct 2026), for the card to print beside
 // its stud. Only a card that stored one gets it — a card made before pin types
 // prints exactly as it always did.
@@ -383,8 +383,8 @@ async function generateJobCard(db, { body: reqBody, user, log = logActivity }) {
   // No BOM, no card — the same gate the upload path applies, checked here so a
   // generated card cannot slip past it.
   const bom = await db.get('SELECT COUNT(*)::int AS n FROM order_item_inventory WHERE order_item_id=$1', [item.id]);
-  // A replacement from a customer query may have no list (lib/bom.js bomOptional).
-  const noBomOk = bomOptional(await db.get('SELECT replacement_query_id FROM orders WHERE id=$1', [item.order_id]));
+  // A replacement from a customer query, or a 6 mm heater, may have no list (lib/bom.js bomOptional).
+  const noBomOk = bomOptional(await db.get('SELECT replacement_query_id FROM orders WHERE id=$1', [item.order_id]), item);
   if (!bom.n && !noBomOk && !(user.role === 'owner' && String(reqBody.confirm_no_bom) === 'true')) {
     return { status: 400, body: {
       error: 'This item has no inventory BOM attached — no materials would ever be deducted for it. Ask design to attach the BOM on the order item first.',
@@ -554,7 +554,7 @@ router.get('/:id/terminals', authenticate, authorize('production', 'design', 'ad
     'SELECT jc.*, o.order_type FROM job_cards jc JOIN orders o ON o.id = jc.order_id WHERE jc.id=$1', [req.params.id]);
   if (!jc) return res.status(404).json({ error: 'Job card not found' });
   const state = await terminals.checkTerminals(db, jc);
-  state.no_terminals = terminals.noTerminals(jc);
+  state.no_terminals = terminals.noTerminals(jc) || !!state.no_terminals;
   if (state.ok) {
     const u = await db.get('SELECT name FROM users WHERE id=$1', [state.ok.by]);
     state.ok.by_name = u?.name || null;
@@ -643,7 +643,7 @@ router.post('/:id/slip', authenticate, authorize('production', 'design', 'admin'
   // A replacement from a customer query may have no list (lib/bom.js
   // bomOptional): its slip still prints — the card and its terminal pins.
   // (jc.replacement_query_id is the CARD's own, older column — the order's is read.)
-  if (!allLines.length && !bomOptional({ replacement_query_id: jc.order_replacement_query_id })) {
+  if (!allLines.length && !bomOptional({ replacement_query_id: jc.order_replacement_query_id }, item)) {
     return res.status(400).json({ error: 'This item has no inventory BOM attached — nothing to issue' });
   }
 
@@ -817,8 +817,9 @@ router.post('/', authenticate, authorize('admin', 'owner'), ...uploadJobCard, as
   // items slipped through by Aug 2026). The owner can consciously bypass.
   if (orderItemId) {
     const bom = await db.get('SELECT COUNT(*)::int AS n FROM order_item_inventory WHERE order_item_id=$1', [orderItemId]);
-    // A replacement from a customer query may have no list (lib/bom.js bomOptional).
-    const noBomOk = bomOptional(await db.get('SELECT replacement_query_id FROM orders WHERE id=$1', [parseInt(order_id, 10)]));
+    // A replacement from a customer query, or a 6 mm heater, may have no list (lib/bom.js bomOptional).
+    const noBomOk = bomOptional(await db.get('SELECT replacement_query_id FROM orders WHERE id=$1', [parseInt(order_id, 10)]))
+      || await itemTakesNoInventory(db, orderItemId);
     if (!bom.n && !noBomOk && !(req.user.role === 'owner' && String(req.body.confirm_no_bom) === 'true')) {
       return res.status(400).json({
         error: 'This item has no inventory BOM attached — no materials would ever be deducted for it. Ask design to attach the BOM on the order item first.',
@@ -1576,7 +1577,11 @@ router.put('/:id/checklist/:stage', authenticate, authorize('production', 'owner
   // based on the checklist. Wrapped so it can never block saving the stage.
   // FG cards skip these — their stage numbers (1-4) mean something else, and their
   // material came from the Finished Goods store at card creation.
-  if (!isFg) {
+  // A 6 mm heater skips them too: it takes no inventory at all (owner, 25 Dec
+  // 2026; lib/bom.js) — no coil, tube, MgO, PVC bush, pins, rings, sleeve or
+  // list categories, ticked or unticked (nothing was taken, nothing goes back).
+  const noInventory = !isFg && await itemTakesNoInventory(db, await resolveJobCardItemId(db, jcCard));
+  if (!isFg && !noInventory) {
     try { await applyMaterialDeductions(db, jobCardId, stageNo, !!done, req.user.id); }
     catch (e) { console.error('[checklist] material deduction failed:', e.message); }
 
@@ -2071,7 +2076,7 @@ router.post('/fg', authenticate, authorize('admin', 'owner'), ...uploadJobCard, 
     {
       const bom = await db.get('SELECT COUNT(*)::int AS n FROM order_item_inventory WHERE order_item_id=$1', [order_item_id]);
       // A replacement from a customer query may have no list (lib/bom.js bomOptional).
-      if (!bom.n && !bomOptional(order) && !(req.user.role === 'owner' && String(req.body.confirm_no_bom) === 'true')) {
+      if (!bom.n && !bomOptional(order, item) && !(req.user.role === 'owner' && String(req.body.confirm_no_bom) === 'true')) {
         return res.status(400).json({
           error: 'This item has no inventory BOM attached — the prep parts (nuts, washers, nipples…) would never be deducted. Ask design to attach the BOM first.',
           code: 'NO_BOM',

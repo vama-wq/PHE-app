@@ -55,7 +55,10 @@ async function runTake(tx, jobCardId, userId) {
 
   const itemId = await resolveJobCardItemId(tx, card);
   const item = itemId ? await tx.get(
-    'SELECT id, drawing_number, quantity, inventory_deducted FROM order_items WHERE id=$1 FOR UPDATE', [itemId]) : null;
+    'SELECT id, drawing_number, quantity, inventory_deducted, tube_diameter FROM order_items WHERE id=$1 FOR UPDATE', [itemId]) : null;
+  // A 6 mm heater takes no inventory (owner, 25 Dec 2026; lib/bom.js): its last
+  // stage is marked taken with nothing taken, like a settled line.
+  if (item && require('./bom').noInventoryItem(item)) { await stamp(); return { taken: [] }; }
   // Nothing to take: no order line, or the line is already settled (a
   // replacement or repair card behaves as today).
   if (!item || item.inventory_deducted) { await stamp(); return { taken: [] }; }

@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const { getDB, logActivity } = require('../db');
-const { scaleBomQty, isSuspectLine, BOM_FAMILIES, BOM_FAMILY_LABEL, ORDER_TYPE_LABEL, bomFamily, bomOptional } = require('../lib/bom');
+const { scaleBomQty, isSuspectLine, BOM_FAMILIES, BOM_FAMILY_LABEL, ORDER_TYPE_LABEL, bomFamily, bomOptional, noInventoryItem, NO_INVENTORY_MSG } = require('../lib/bom');
 const { PLATING_INSTRUCTIONS, isValidPlating } = require('../lib/plating');
 const { authenticate, authorize, withCustomerVisibility } = require('../middleware/auth');
 const { uploadQuotation, uploadOrderDrawing, uploadOrderItemImage, uploadChatAttachments, uploadQC, deleteFromStorage, copyInStorage } = require('../middleware/upload');
@@ -176,7 +176,7 @@ router.get('/drawings/pending', authenticate, async (req, res) => {
        WHERE od2.order_id = o.id) AS drawings,
       (SELECT json_agg(json_build_object('id', oi3.id, 'drawing_number', oi3.drawing_number,
               'product_code', oi3.product_code, 'quantity', oi3.quantity,
-              'tube_material', oi3.tube_material, 'wattage', oi3.wattage, 'voltage', oi3.voltage))
+              'tube_material', oi3.tube_material, 'tube_diameter', oi3.tube_diameter, 'wattage', oi3.wattage, 'voltage', oi3.voltage))
        FROM order_items oi3 WHERE oi3.order_id = o.id) AS items
     FROM orders o
     JOIN customers c ON c.id = o.customer_id
@@ -640,6 +640,11 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
     // its order is of this kind; otherwise the latest item of this kind with the
     // same drawing number (any customer) that has a list; otherwise none, and
     // design adds it.
+    // A 6 mm heater takes no inventory (owner, 25 Dec 2026; lib/bom.js): no list
+    // is carried over and there is no BOM for design to review.
+    if (noInventoryItem({ tube_diameter: tDia })) {
+      await db.run('UPDATE order_items SET copied_from_item_id=$1 WHERE id=$2', [copy_from_item_id, itemId]);
+    } else {
     const target = await db.get('SELECT order_type FROM orders WHERE id=$1', [req.params.id]);
     const family = bomFamily(target?.order_type);
     // An Inventory Order may reuse another company's earlier item (owner, 17 Dec
@@ -704,6 +709,7 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
         });
       }
     } catch (e) { console.error('[orders] reuse inventory notify failed:', e.message); }
+    }
     const ext = (name, fallback) => (name && name.includes('.') ? name.split('.').pop() : fallback);
     const src = await db.get(
       `SELECT * FROM order_drawings WHERE item_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1`,
@@ -809,6 +815,23 @@ router.put('/:id/items/:itemId', authenticate, authorize('admin', 'owner'), asyn
   const fits = heaterFittings.forItem(fitsSource, { drawingNumber: drawing_number, productCode: product_code, orderType: ordType });
   const fitChoiceErr = heaterFittings.choiceError(fitsSource, { drawingNumber: drawing_number, productCode: product_code, orderType: ordType });
   if (fitChoiceErr) return res.status(400).json({ error: fitChoiceErr, code: 'FITTINGS_REQUIRED' });
+  // Changed to 6 mm (owner, 25 Dec 2026: 6 mm heaters take no inventory): a list
+  // with nothing taken yet is removed below; once stock has left for this item
+  // the change is refused rather than leave stock taken for a no-inventory heater.
+  const toSixMm = noInventoryItem({ tube_diameter }) && !noInventoryItem(before);
+  if (toSixMm) {
+    const listTaken = await db.get(
+      `SELECT COUNT(*)::int AS n FROM order_item_inventory
+        WHERE order_item_id=$1 AND (COALESCE(qty_deducted,0) > 0 OR COALESCE(rework_deducted,0) > 0)`, [req.params.itemId]);
+    const cardTaken = await db.get(
+      `SELECT COUNT(*)::int AS n FROM job_cards WHERE order_item_id=$1
+          AND (tube_deducted OR coil_deducted OR fill_deducted OR pins_taken_at IS NOT NULL OR last_stage_taken_at IS NOT NULL)`, [req.params.itemId]);
+    if (listTaken.n || cardTaken.n) {
+      return res.status(400).json({
+        error: 'Stock has already been taken for this item, so it cannot be changed to 6 mm (6 mm heaters take no inventory).',
+        code: 'NO_INVENTORY_TAKEN' });
+    }
+  }
   await db.run(
     `UPDATE order_items SET product_code=$1, drawing_number=$2, tube_material=$3, tube_diameter=$4, wattage=$5,
        voltage=$6, plating_instructions=$7, quantity=$8, remark=$9, fittings=$12
@@ -817,6 +840,16 @@ router.put('/:id/items/:itemId', authenticate, authorize('admin', 'owner'), asyn
      voltage||null, plating_instructions||null, quantity, remark||null, req.params.itemId, req.params.id,
      fits.length ? JSON.stringify(fits) : null]
   );
+  if (toSixMm) {
+    const gone = await db.all(
+      `DELETE FROM order_item_inventory oii USING inventory_items ii
+        WHERE oii.order_item_id=$1 AND ii.id = oii.inventory_item_id RETURNING ii.item_code, oii.qty`, [req.params.itemId]);
+    await db.run('UPDATE order_items SET bom_review=NULL, bom_review_reason=NULL WHERE id=$1', [req.params.itemId]);
+    if (gone.length) {
+      await logActivity(req.params.id, null, 'inventory_edited',
+        `${drawing_number || product_code || `Item #${req.params.itemId}`} changed to 6 mm — 6 mm heaters take no inventory, so its list was removed (nothing had been taken): ${gone.map(g => `${g.item_code} × ${g.qty}`).join(', ')}`, req.user.id);
+    }
+  }
   // Fittings added after Design made the list: Design must add their parts,
   // and the drawing cannot be approved until they confirm the list.
   const fitsBefore = heaterFittings.normalize(before?.fittings);
@@ -999,11 +1032,13 @@ router.put('/:id/items/:itemId/inventory', authenticate, authorize('design', 'ad
   const sels = (await dropTerminalPins(db, raw.filter(s => parseFloat(s.qty) > 0 || fins.has(parseInt(s.id)) || byWeight.has(parseInt(s.id))), req.params.id))
     .map(s => (byWeight.has(parseInt(s.id)) ? { ...s, qty: 0, rework_qty: 0 } : s));
   const ord = await db.get('SELECT order_code, order_type, replacement_query_id FROM orders WHERE id=$1', [req.params.id]);
-  // A replacement from a customer query may keep no list (lib/bom.js bomOptional).
-  const optional = bomOptional(ord);
-  if (!sels.length && !optional) return res.status(400).json({ error: 'Select at least one inventory item (with quantity) — terminal pins are not added to the list, they come from the job card' });
-  const item = await db.get('SELECT id, inventory_deducted, remark FROM order_items WHERE id=$1 AND order_id=$2', [req.params.itemId, req.params.id]);
+  const item = await db.get('SELECT id, inventory_deducted, remark, tube_diameter FROM order_items WHERE id=$1 AND order_id=$2', [req.params.itemId, req.params.id]);
   if (!item) return res.status(404).json({ error: 'Item not found' });
+  // A 6 mm heater takes no inventory (owner, 25 Dec 2026): nothing can be put on its list.
+  if (noInventoryItem(item) && sels.length) return res.status(400).json({ error: NO_INVENTORY_MSG, code: 'NO_INVENTORY_ITEM' });
+  // A replacement from a customer query, or a 6 mm heater, may keep no list (lib/bom.js bomOptional).
+  const optional = bomOptional(ord, item);
+  if (!sels.length && !optional) return res.status(400).json({ error: 'Select at least one inventory item (with quantity) — terminal pins are not added to the list, they come from the job card' });
   if (ord?.order_type !== 'finished_goods' && !optional) {
     const pinCat = requiredPinCategory(item.remark, req.params.id);
     if (pinCat && !(await hasPinCategory(db, sels.map(s => parseInt(s.id)), pinCat))) {
@@ -1083,10 +1118,16 @@ router.get('/:id/drawings', authenticate, async (req, res) => {
 // as it would be kept, or { status, body } for the refusal.
 async function checkDrawingList(db, { orderId, itemId, sels, ord }) {
   const isFgOrder = ord?.order_type === 'finished_goods';
-  // A replacement from a customer query may keep no list (lib/bom.js bomOptional).
-  const optional = bomOptional(ord);
   const refuse = (status, body) => ({ status, body });
   let invSelections = (sels || []).filter(s => s && s.id);
+  // A 6 mm heater takes no inventory (owner, 25 Dec 2026): its drawing goes up with no list.
+  const sixMm = noInventoryItem(await db.get('SELECT tube_diameter FROM order_items WHERE id=$1 AND order_id=$2', [parseInt(itemId, 10), orderId]));
+  if (sixMm) {
+    if (invSelections.length) return refuse(400, { error: NO_INVENTORY_MSG, code: 'NO_INVENTORY_ITEM' });
+    return { sels: [], orderItemId: parseInt(itemId, 10) || null };
+  }
+  // A replacement from a customer query may keep no list (lib/bom.js bomOptional).
+  const optional = bomOptional(ord);
   // Fins lines carry no qty — they deduct by tube length at QC approval
   const finsIds = await finsIdSet(db, invSelections.map(s => parseInt(s.id)));
   // A Cap heater's sleeve carries no qty either — taken by weight at Brazing.
@@ -1401,10 +1442,11 @@ router.put('/:id', authenticate, authorize('admin', 'owner', 'accounts'), async 
     if (order_type !== undefined && bomFamily(order_type) !== oldFamily) {
       const fromLabel = ORDER_TYPE_LABEL[order.order_type || 'local_he'] || order.order_type;
       const toLabel = ORDER_TYPE_LABEL[order_type] || order_type;
-      const items = await db.all(
-        `SELECT oi.id, oi.drawing_number, oi.product_code,
+      const items = (await db.all(
+        `SELECT oi.id, oi.drawing_number, oi.product_code, oi.tube_diameter,
                 EXISTS (SELECT 1 FROM order_item_inventory x WHERE x.order_item_id = oi.id) AS has_list
-           FROM order_items oi WHERE oi.order_id=$1 AND oi.copied_from_item_id IS NOT NULL`, [req.params.id]);
+           FROM order_items oi WHERE oi.order_id=$1 AND oi.copied_from_item_id IS NOT NULL`, [req.params.id]))
+        .filter(it => !noInventoryItem(it));   // a 6 mm heater has no list to check (lib/bom.js)
       for (const it of items) {
         const why = it.has_list
           ? `The order was changed from ${fromLabel} to ${toLabel}, but this item's inventory list was copied from a ${BOM_FAMILY_LABEL[oldFamily]} order. Check it is right for ${toLabel} and add anything missing.`

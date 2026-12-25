@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import api, { uploadApi } from '../lib/api';
-import { pinsFromCard } from '../lib/utils';
+import { pinsFromCard, noInventoryItem, NO_INVENTORY_NOTE } from '../lib/utils';
 import Modal from './ui/Modal';
 import StockTag, { StockNote } from './StockTag';
 import { FittingsNeeded } from './HeaterFittings';
@@ -27,6 +27,8 @@ export default function DrawingUploadModal({ orderId, item, label = 'Upload Draw
   const fileRef = useRef(null);
   // The heater's fittings (owner, 12 Oct 2026): each needs its part on the list.
   const [fittings, setFittings] = useState(normalizeFittings(item?.fittings));
+  // A 6 mm heater takes no inventory: its drawing goes up with no list.
+  const sixMm = noInventoryItem(item);
 
   useEffect(() => {
     api.get('/inventory').then(r => setInventoryItems(r.data)).catch(() => {});
@@ -92,16 +94,16 @@ export default function DrawingUploadModal({ orderId, item, label = 'Upload Draw
   };
   const handleUpload = async () => {
     if (!file && !fileOptional) return setError('Please choose a drawing file');
-    const ids = Object.keys(selected);
-    if (ids.length === 0 && !inventoryOptional) return setError('Select at least one inventory item for this drawing');
+    const ids = sixMm ? [] : Object.keys(selected);
+    if (ids.length === 0 && !inventoryOptional && !sixMm) return setError('Select at least one inventory item for this drawing');
     const missingQty = ids.filter(id => !finsIds.has(String(id)) && !weightIds.has(String(id)) && !(lineQty(id) > 0));
     if (missingQty.length) return setError('Enter a quantity for every selected inventory item');
-    if (!fileOptional && !inventoryOptional && !hasTerminalPin) {
+    if (!fileOptional && !inventoryOptional && !sixMm && !hasTerminalPin) {
       return setError(needsHeavyPin
         ? 'This item\'s remark calls for a Heavy Terminal Pin — add one from the Heavy Terminal Pin category.'
         : 'A Terminal Pin is required — add one from the Terminal Pin category to this item\'s inventory.');
     }
-    const fitMissing = fileOptional || inventoryOptional ? [] : fittingParts(fittings, selectedList).filter(p => !p.ok);
+    const fitMissing = fileOptional || inventoryOptional || sixMm ? [] : fittingParts(fittings, selectedList).filter(p => !p.ok);
     if (fitMissing.length) return setError(`This heater's fittings need these on the list: ${fitMissing.map(p => p.text).join(', ')} — add one of each.`);
 
     const inventory_item_ids = ids.map(id => ({ id: parseInt(id), qty: finsIds.has(String(id)) || weightIds.has(String(id)) ? 0 : lineQty(id),
@@ -176,8 +178,13 @@ export default function DrawingUploadModal({ orderId, item, label = 'Upload Draw
             onChange={e => { setFile(e.target.files[0] || null); setError(''); }} />
         </div>
 
+        {sixMm && (
+          <p className="text-xs rounded-lg px-3 py-2 border text-sky-800 bg-sky-50 border-sky-200 flex items-center gap-1.5">
+            <Package size={13} /> {NO_INVENTORY_NOTE}
+          </p>
+        )}
         {/* Inventory selector */}
-        <div>
+        <div className={sixMm ? 'hidden' : ''}>
           <label className="label flex items-center gap-1.5">
             <Package size={13} /> Inventory consumed by this item {inventoryOptional
               ? <span className="text-gray-400 font-normal">(optional)</span>
