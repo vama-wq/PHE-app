@@ -503,6 +503,7 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
             disabled={reusing && reuseTubeLocked}
             value={f.tube_diameter} onChange={set('tube_diameter')}>
             <option value="">— Select diameter —</option>
+            <option value="6">6mm</option>
             <option value="8">8mm</option>
             <option value="11">11mm</option>
           </select>
