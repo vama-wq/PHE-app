@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api, { uploadApi } from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
-import { fmtDate, fmtDateTime, ROLE_COLORS, ROLE_LABELS, istTodayInput, sameUnit, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, fmtDateSpan } from '../../lib/utils';
+import { fmtDate, fmtDateTime, ROLE_COLORS, ROLE_LABELS, istTodayInput, sameUnit, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, fmtDateSpan, intoStockQty } from '../../lib/utils';
 import Modal from '../../components/ui/Modal';
 import FileUpload from '../../components/ui/FileUpload';
 import {
@@ -1553,9 +1553,9 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
   const other = Number(item.receive_other_cost) || 0;
   const landedQty = Number(item.qc_received_qty) || 0;
   // Into stock in the item's unit: converted when bought in another unit, the
-  // same way the server adds it (rounded to 2 places).
+  // same way the server adds it (whole pieces for pcs, else 2 places).
   const per10 = Number(item.qc_weight_10) || 0;
-  const r2 = (v) => Math.round(v * 100) / 100;
+  const r2 = (v) => intoStockQty(v, stockUnit);
   const stockQtyIn = item.stock_qty_in != null ? Number(item.stock_qty_in)   // what QC actually put in
     : !converts ? landedQty
       : !(landedQty > 0) ? 0
@@ -1878,11 +1878,11 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
                   if (needsSaved) {
                     if (!saved) return <p className="text-[11px] text-red-600 mt-1">Bought in {item.unit}, stocked in {stockUnit}: no conversion is saved for this item yet — owner or accounts set it on this line before QC.</p>;
                     if (!(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: 1 {item.unit} = {saved} {stockUnit} (saved on the item).</p>;
-                    return <p className="text-[11px] text-teal-700 mt-1">{acc} {item.unit} × {saved} → <b>{(Math.round(acc * saved * 100) / 100).toLocaleString('en-IN')} {stockUnit}</b> into stock (1 {item.unit} = {saved} {stockUnit}, saved on the item)</p>;
+                    return <p className="text-[11px] text-teal-700 mt-1">{acc} {item.unit} × {saved} → <b>{intoStockQty(acc * saved, stockUnit).toLocaleString('en-IN')} {stockUnit}</b> into stock (1 {item.unit} = {saved} {stockUnit}, saved on the item)</p>;
                   }
                   if (fixed) {
                     if (!(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: the {item.unit} received convert by themselves (1 {stockUnit} = {Math.round(fixed * 1e6) / 1e6} {item.unit}).</p>;
-                    const into = Math.round((acc / fixed) * 100) / 100;
+                    const into = intoStockQty(acc / fixed, stockUnit);
                     return (
                       <p className="text-[11px] text-teal-700 mt-1">
                         {acc} {item.unit} = <b>{into.toLocaleString('en-IN')} {stockUnit}</b> into stock (1 {stockUnit} = {Math.round(fixed * 1e6) / 1e6} {item.unit})
@@ -1892,9 +1892,9 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
                   // Weight ↔ pieces: the weight of the pcs weighed is the conversion.
                   const w = Number(weight10), n = Number(convCount);
                   if (!(w > 0) || !(n > 0) || !(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: the weight of the pcs weighed converts the {item.unit} received. Weigh 10, or as many as came.</p>;
-                  // Same arithmetic as the server: per-10 figure, then 2 places.
+                  // Same arithmetic as the server: per-10 figure, then whole pieces (pcs) or 2 places.
                   const per = weightStockPerPo(item.unit, stockUnit, w * 10 / n);
-                  const into = per ? Math.round(acc * per * 100) / 100 : 0;
+                  const into = per ? intoStockQty(acc * per, stockUnit) : 0;
                   return (
                     <p className="text-[11px] text-teal-700 mt-1">
                       {acc} {item.unit} with {n} pcs = {w} kg → <b>{into.toLocaleString('en-IN')} {stockUnit}</b> into stock

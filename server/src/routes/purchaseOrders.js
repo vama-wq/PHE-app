@@ -5,7 +5,7 @@ const { getDB, logActivity } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
 const { uploadPurchaseQC, uploadPurchaseInvoice, uploadPurchaseReceive, uploadPurchaseItemQC, uploadPurchaseItemQCFields, uploadDebitNote, uploadChatAttachments, parseInvoiceOnly } = require('../middleware/upload');
 const { readInvoice } = require('../lib/invoiceReader');
-const { sameUnit, unitKey, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance } = require('../lib/units');
+const { sameUnit, unitKey, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, intoStockQty } = require('../lib/units');
 const { createNotification } = require('./notifications');
 // Owner actions shared with the WhatsApp reply dispatcher (same code, both paths).
 const poActions = require('../services/actions/purchaseOrders');
@@ -107,7 +107,7 @@ async function receiveItemStock(db, po, item, userId, qty) {
   }
   let stockQty = q, convNote = '';
   if (!conv.same) {
-    stockQty = Math.round(q * conv.stockPerPo * 100) / 100;
+    stockQty = intoStockQty(q * conv.stockPerPo, invRow.unit);   // whole pieces when stocked in pcs
     convNote = ` — ${q} ${item.unit} → ${stockQty} ${invRow.unit} (${conv.note})`;
   }
   if (!(stockQty > 0)) return;
@@ -148,7 +148,7 @@ async function receiveItemStock(db, po, item, userId, qty) {
   if (parts.length) {
     const setCode = (await db.get('SELECT item_code FROM inventory_items WHERE id=$1', [item.inventory_item_id]))?.item_code || item.description;
     for (const p of parts) {
-      const pq = Math.round(stockQty * p.per * 100) / 100;
+      const pq = intoStockQty(stockQty * p.per, p.unit);   // whole pieces when the part is stocked in pcs
       if (!(pq > 0)) continue;
       await db.run(
         `INSERT INTO inventory_fifo_lots (item_id, po_id, qty_original, qty_remaining, unit_cost, received_at)

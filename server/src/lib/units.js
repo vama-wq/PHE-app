@@ -44,6 +44,14 @@ const weightStockPerPo = (poUnit, stockUnit, kgPer10) => {
   const wPo = WEIGHT_IN_KG[unitKey(poUnit)];
   return wPo ? wPo / kgPerPc : kgPerPc / WEIGHT_IN_KG[unitKey(stockUnit)];
 };
+// What a converted quantity comes to in the stock unit. An item stocked in
+// pieces is always a whole number — the weight varies, the count does not
+// (owner, 29 Dec 2026: 20.4 kg at 2.044 kg/10 pcs is 100 pcs, never 99.8).
+// Every other unit keeps 2 decimals.
+const intoStockQty = (qty, stockUnit) => {
+  const n = Number(qty) || 0;
+  return isPieceUnit(stockUnit) ? Math.round(n) : Math.round(n * 100) / 100;
+};
 // Every other pair (kg → ft of tube, set → pcs, pcs → ft) needs the conversion
 // saved once on the item (owner, 23 Dec 2026).
 const needsSavedConversion = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit)
@@ -58,5 +66,5 @@ const WEIGHT_TOLERANCE = 0.005;
 const isWeightUnit = (u) => { const k = unitKey(u); return k === unitKey('kg') || k === unitKey('g'); };
 const weighAllowance = (unit, base) => (isWeightUnit(unit) ? Math.abs(Number(base) || 0) * WEIGHT_TOLERANCE : 0);
 
-module.exports = { UNIT_GROUPS, normUnit, unitKey, sameUnit, lengthRatio, LENGTH_MM, weightPieceRule, weightStockPerPo, needsSavedConversion,
+module.exports = { UNIT_GROUPS, normUnit, unitKey, sameUnit, lengthRatio, LENGTH_MM, isPieceUnit, intoStockQty, weightPieceRule, weightStockPerPo, needsSavedConversion,
   WEIGHT_TOLERANCE, isWeightUnit, weighAllowance };

@@ -415,6 +415,12 @@ export const weightStockPerPo = (poUnit, stockUnit, kgPer10) => {
   const wPo = WEIGHT_IN_KG[unitKey(poUnit)];
   return wPo ? wPo / kgPerPc : kgPerPc / WEIGHT_IN_KG[unitKey(stockUnit)];
 };
+// Pieces are always whole (owner, 29 Dec 2026); other units keep 2 decimals.
+// Mirrors server/src/lib/units.js intoStockQty.
+export const intoStockQty = (qty, stockUnit) => {
+  const n = Number(qty) || 0;
+  return isPieceUnit(stockUnit) ? Math.round(n) : Math.round(n * 100) / 100;
+};
 export const needsSavedConversion = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit)
   && !lengthRatio(poUnit, stockUnit) && !weightPieceRule(poUnit, stockUnit);
 // Weighed lines: a difference within 0.5% is scale noise (owner, 3 Oct 2026).
