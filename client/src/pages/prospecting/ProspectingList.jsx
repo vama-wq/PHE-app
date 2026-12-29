@@ -67,13 +67,16 @@ const SOURCE_BADGE = {
   'verified':   { cls: 'bg-emerald-100 text-emerald-800', label: '✓ Verified' },
   'phone-only': { cls: 'bg-amber-100 text-amber-800',     label: '☎ Phone only' },
   'enquiry':    { cls: 'bg-blue-100 text-blue-800',       label: '✉ Enquiry' },   // they wrote to us (enquiry agent)
+  'stall-card': { cls: 'bg-violet-100 text-violet-800',   label: '🪪 Met at stall' }, // card / visitor book, Khadya Khurak 2026
 };
 const sourceBadge = s => SOURCE_BADGE[s] || { cls: 'bg-gray-100 text-gray-500', label: 'Unverified' };
 
 // Friendly names for the list dropdown — the slug stays the key in the data.
 const SEGMENT_LABEL = {
-  'khadya-khurak-exhibitors': 'Khadya Khurak 2026 · Exhibitors',
-  'khadya-khurak-visitors': 'Khadya Khurak 2026 · Visitors to invite',
+  // 29 Dec 2026: the old exhibitor + visitor lists were removed (backup in phe-claude-code/data/backups); these replace them
+  'khadya-khurak-stall-star': 'Khadya Khurak 2026 · Met at stall ★',
+  'khadya-khurak-stall-general': 'Khadya Khurak 2026 · Met at stall (general)',
+  'khadya-khurak-interested': 'Khadya Khurak 2026 · Interested',
   'pharma-tech-expo': 'Khadya Khurak 2026 · PharmaTech contacts',
   'existing-customers': 'Existing customers · reorder',
   'inbound-enquiries': 'Inbound enquiries · website & marketplaces',
@@ -214,6 +217,17 @@ export default function ProspectingList() {
   const rowStatusNow = campaignRow?.status;
   useEffect(() => { if (rowId) setRowStatus(rowStatusNow || 'new'); }, [rowId, rowStatusNow]);
 
+  // Agent-run campaigns (stall ★): each row carries its own messages in campaign_sequence (JSON from kk_star_app_sync.cjs)
+  const seqCache = useMemo(() => new Map(), [prospects]); // eslint-disable-line
+  const seqOf = p => {
+    if (!p || !p.campaign_sequence) return null;
+    if (!seqCache.has(p.id)) { let v = null; try { v = JSON.parse(p.campaign_sequence); } catch { v = null; } seqCache.set(p.id, v); }
+    return seqCache.get(p.id);
+  };
+  const inPlan = (p, key, channel) => {
+    const t = seqOf(p)?.touches?.[key];
+    return !!(t && (channel === 'email' ? t.email : t.wa));
+  };
   // touch lookup: `${prospect}|${touch}|${channel}` → the tick (with date, who, note)
   const touchIndex = useMemo(() => new Map(touches.map(t => [`${t.prospect_id}|${t.touch_key}|${t.channel}`, t])), [touches]);
   const tickFor = (pid, key, channel) => touchIndex.get(`${pid}|${key}|${channel}`);
@@ -327,7 +341,7 @@ export default function ProspectingList() {
 
   // Progress of the touch on screen, over the rows on screen: email sent / WhatsApp done, out of who can get it.
   const progressOf = (rows, key) => ['email', 'whatsapp'].map(channel => {
-    const elig = rows.filter(p => reach(p, channel));
+    const elig = rows.filter(p => reach(p, channel) && (!campaign?.agentSends || inPlan(p, key, channel)));
     const ticks = elig.map(p => tickFor(p.id, key, channel)).filter(Boolean);
     const last = ticks.reduce((m, t) => (!m || t.done_at > m ? t.done_at : m), null);
     return { channel, done: ticks.length, total: elig.length, last };
@@ -383,7 +397,7 @@ export default function ProspectingList() {
     const notes = p.notes || '';
     const items = (notes.match(/Most-ordered items: (.+?)\.(?:\s|$)/) || [])[1];
     const lastOrder = (notes.match(/Orders in the app: \d+ \([^–)]*– ([^)]+)\)/) || [])[1];
-    return { app: p.application || '', region: p.state || '', company: p.company,
+    return { app: p.application || '', region: p.state || '', company: p.company, seq: seqOf(p),
       items: items ? items.split(' · ').map(s => s.replace(/\s*×\d+$/, '').trim()).filter(Boolean).slice(0, 2) : null,
       lastOrder: lastOrder || null };
   };
@@ -816,6 +830,7 @@ export default function ProspectingList() {
                       {CHANNEL_ICON[c.channel]} {c.channel === 'email' ? 'Email' : 'WhatsApp'}: {c.done} of {c.total} {c.channel === 'email' ? 'sent' : 'done'}{c.last ? ` · last ${fmtDay(c.last)}` : ''}
                     </span>
                   ))}
+                  {!campaign.agentSends && <>
                   <button className="btn-secondary text-xs flex items-center gap-1.5" disabled={!zohoIds.length || busy}
                     title="After you send this touch's email in Zoho: tick it for the same selected rows you exported"
                     onClick={() => markTouch(zohoIds, listTouch.key, 'email')}>
@@ -825,6 +840,7 @@ export default function ProspectingList() {
                     onClick={() => { if (window.confirm(`Remove the "email sent" tick for ${zohoIds.length} selected rows on this touch?`)) undoTouch(zohoIds, listTouch.key, 'email'); }}>
                     undo
                   </button>
+                  </>}
                 </div>
                 {nextUp && (
                   <p className="text-xs text-gray-500 mb-3">
@@ -844,6 +860,13 @@ export default function ProspectingList() {
                     </div>
                   )
                 )}
+                {campaign.agentSends ? (
+                  <div className="border border-sky-200 bg-sky-50 rounded-lg p-3 text-xs text-sky-900">
+                    <strong>The agents send this campaign</strong> — the Gmail outreach agent (emails) and the WhatsApp campaign task. Each person gets their own
+                    message: open <strong>View</strong> on a row to read it and see where it stands. The ticks above fill in as messages really go out
+                    (drafts and scheduled emails are not ticked). Don&apos;t send these from the app or Zoho, or people get them twice.
+                  </div>
+                ) : (<>
                 <div className="flex gap-2 mb-2">
                   <input className="input w-full font-medium" readOnly value={listTouch.subject} />
                   <button className="btn-secondary text-xs whitespace-nowrap flex items-center gap-1.5" onClick={() => copyRaw(listTouch.subject, 'subj')}>
@@ -903,6 +926,7 @@ export default function ProspectingList() {
                   {' '}② Download this touch's HTML and, in Zoho's Content step, choose <strong>Import/Upload HTML → Upload from Computer</strong>.
                   {' '}③ Paste the subject. Each company's name merges via $[FNAME|…]$ — the CSV puts the company in First Name.
                 </div>
+                </>)}
               </>
             )}
           </div>
@@ -1162,6 +1186,34 @@ export default function ProspectingList() {
                     </button>
                   ))}
                 </div>
+                {rowCampaign.agentSends ? (
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 mb-2 text-xs">
+                      {['email', 'whatsapp'].map(ch => {
+                        const t = tickFor(campaignRow.id, rowTouch.key, ch);
+                        return t ? (
+                          <span key={ch} className="px-2 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800">
+                            {CHANNEL_ICON[ch]} {ch === 'email' ? 'Email sent' : 'WhatsApp sent'} {fmtDay(t.done_at)}
+                          </span>
+                        ) : null;
+                      })}
+                      {rowTouch.status && <span className="px-2 py-1 rounded-md bg-sky-50 border border-sky-200 text-sky-800">{rowTouch.status}</span>}
+                    </div>
+                    <p className="text-xs text-gray-500 mb-2">The agents send this from Gmail and WhatsApp and tick it here. Read only: don&apos;t send it from the app.</p>
+                    {rowTouch.photo && <div className="mb-2 text-xs text-amber-900">📎 Photo: {rowTouch.photo}</div>}
+                    {rowTouch.subject && (
+                      <div className="flex items-center gap-2 mb-1"><Mail size={15} className="text-brand-700" /><h4 className="text-sm font-semibold">Email</h4></div>
+                    )}
+                    {rowTouch.subject && <input className="input w-full mb-2 font-medium text-sm" readOnly value={rowTouch.subject} />}
+                    {rowTouch.body && <textarea className="input w-full font-sans text-sm leading-relaxed" rows={12} readOnly value={bodyToPlain(rowTouch.body)} />}
+                    {rowTouch.whatsapp && (
+                      <>
+                        <div className="flex items-center gap-2 mt-3 mb-1"><MessageSquare size={15} className="text-emerald-600" /><h4 className="text-sm font-semibold">WhatsApp</h4></div>
+                        <div className="text-sm text-gray-700 bg-emerald-50 border border-emerald-100 rounded p-3 whitespace-pre-wrap break-words leading-relaxed">{waPreview(rowTouch.whatsapp)}</div>
+                      </>
+                    )}
+                  </div>
+                ) : (
                 <div>
                   <div className="flex items-center gap-2 mb-2">
                     <Mail size={15} className="text-brand-700" />
@@ -1261,6 +1313,7 @@ export default function ProspectingList() {
                     <div className="mt-2 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded p-3">Card only, no text: WhatsApp this opens the chat, then attach the downloaded card.</div>
                   )}
                 </div>
+                )}
                 {rowCalls.length > 0 && (
                   <div className="pt-2 border-t border-gray-100">
                     <div className="flex items-center gap-2 mb-2">

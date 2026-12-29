@@ -813,7 +813,42 @@ const zambia = {
   },
 };
 
+// Khadya Khurak stall ★ visitors (owner, 29 Dec 2026): every person has their own email + WhatsApp, written and sent by
+// the agents (Gmail outreach + the WhatsApp campaign task, state in phe-claude-code/data/outreach/kk_star.json).
+// kk_star_app_sync.cjs copies each person's messages into campaign_sequence and ticks what was really sent, so the
+// app only shows them: no Zoho export, no "WhatsApp this" (that would message people twice).
+const STALL_TOUCHES = [
+  ['t1', 'Thank-you (Tier A)', '30–31 Dec'],
+  ['t3', 'Thank-you email', '30 Dec – 5 Jan'],
+  ['t4', 'WhatsApp + photo', '11–19 Jan'],
+  ['t5', 'Factory visit', '11–13 Jan'],
+  ['t6', 'Flyer email', '21–28 Jan'],
+  ['t7', 'Closing email', 'Feb'],
+];
+const ENT = { '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&rsquo;': '’', '&ndash;': '–' };
+export const htmlToBody = h => String(h || '')
+  .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li)>/gi, '\n')
+  .replace(/<(b|strong)>([\s\S]*?)<\/\1>/gi, '**$2**')
+  .replace(/<[^>]+>/g, '')
+  .replace(/&[a-z#0-9]+;/gi, m => ENT[m] || m)
+  .replace(/\n{3,}/g, '\n\n').trim();
+const stallStar = {
+  name: 'Khadya Khurak 2026 · Met at stall ★',
+  agentSends: true,
+  apps: {}, all: {},
+  touches: STALL_TOUCHES.map(([key, label, day]) => ({ key, label, day, attach: '',
+    render: (p, ctx) => {
+      if (!ctx.company) return { subject: '', body: '', whatsapp: '' };
+      const t = ctx.seq && ctx.seq.touches && ctx.seq.touches[key];
+      if (!t) return { subject: '', body: '', whatsapp: '', status: key === 't6' || key === 't7' ? 'Written later by the agent' : "Not in this person's plan" };
+      return { subject: t.email ? t.email.subject : '', body: t.email ? htmlToBody(t.email.html) : '', whatsapp: t.wa ? t.wa.text : '',
+        status: t.status || '', photo: (t.email && t.email.photo) || (t.wa && t.wa.photo) || '' };
+    } })),
+  calls: () => [],
+};
+
 const CAMPAIGNS = {
+  'khadya-khurak-stall-star': stallStar,
   'khadya-khurak-exhibitors': exhibitors,
   'khadya-khurak-visitors': visitorsKK,
   'existing-customers': existingCustomers,
