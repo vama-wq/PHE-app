@@ -370,6 +370,10 @@ function unreadWords(t, read, { nipple, heavy }) {
     const w = m[0];
     if (READ_WORDS.has(w)) continue;
     if ((nipple && /^M1[246]$/.test(w)) || (heavy && w === 'M6')) continue;
+    // "M6XM5 Heavy Terminal Pin": the heavy pin's own size, Ø11 M6XM5 / Ø8 M6XM4
+    // (owner, 30 Dec 2026: "11mm's heavy terminal pin would M6XM5") — the list's
+    // heavy pin is checked against the tube (HEAVY_SIZE), so it is not asked about.
+    if (heavy && /^M6XM[45]$/.test(w)) continue;
     // "M12 Brass Nipple Hex" / "- Round": the nipple's kind, read from the list (6 Dec 2026).
     if (nipple && /^(HEX|ROUND)$/.test(w)) continue;
     out.push(w);
