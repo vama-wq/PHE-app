@@ -678,17 +678,18 @@ if (fs.existsSync(path.join(FIX, 'u_gen_cards.json'))) {
   ok('11b. brackets follow her fitting set: "FINNS + CLAMPS" answered as Nut Washer → none; "Nut washer + MS Brackets" with no bracket anywhere → the Ø11 usual BKT-FMH-H1250, not on the list; a BKT- line on the list always counts',
     bSetNo === null && bSetYes && bSetYes.code === 'BKT-FMH-H1250' && !bSetYes.onList && bListWins && bListWins.onList && bRemark && bRemark.code === 'BKT-FMH-H788-MS',
     JSON.stringify([bSetNo, bSetYes, bListWins]));
-  // The bracket's slots (her drawings): H788 9.6 slots 35.7 c/c, H1250 12.3 slots 36.1 c/c.
+  // The bracket's slots (her drawings): H788 9.6 slots 35.7 c/c; H1250 12.3 slots at the Ø11 standard's 38 c/c
+  // (owner, 30 Dec 2026: "they go in as they are, remove the warning").
   const P = require(S + '/src/lib/drawings/partSizes.js');
   const h788 = P.SEED['BKT-FMH-H788-MS'], h1250 = P.SEED['BKT-FMH-H1250'];
   const fit = (size, d, outside) => R.bracketFitChecks({ code: 'B', size, diaMm: d, cc: outside - d });
-  const std8 = fit(h788, 8, 43), therm = fit(h788, 8, 40), std11 = fit(h1250, 11, 49), small = fit(h788, 11, 49), wide = fit(h1250, 8, 43), gap4 = fit(h788, 8, 117.6);
-  ok('11c. the bracket against the U: H788 on the Ø8 standard (35 c/c in 35.7 ± 1.6) fits; at 40 outside (32 c/c) flagged "does not fit this U width"; H1250 on the Ø11 standard (38 c/c vs 36.1 ± 1.3) flagged; the Ø8 bracket on an Ø11 tube refused (9.6 slots); the Ø11 one on Ø8 flagged (slots 4.3 wider); a 4" gap U (109.6 c/c) refused',
-    h788.slotCcMm === 35.7 && h1250.slotCcMm === 36.1 && std8.blocks.length + std8.flags.length === 0
+  const std8 = fit(h788, 8, 43), therm = fit(h788, 8, 40), std11 = fit(h1250, 11, 49), wide11 = fit(h1250, 11, 64), small = fit(h788, 11, 49), wide = fit(h1250, 8, 43), gap4 = fit(h788, 8, 117.6);
+  ok('11c. the bracket against the U: H788 on the Ø8 standard (35 c/c in 35.7 ± 1.6) fits; at 40 outside (32 c/c) flagged "does not fit this U width"; H1250 on the Ø11 standard (38 c/c) fits with no warning, on a 64-outside Ø11 U (53 c/c) refused; the Ø8 bracket on an Ø11 tube refused (9.6 slots); the Ø11 one on Ø8 flagged (slots 4.3 wider); a 4" gap U (109.6 c/c) refused',
+    h788.slotCcMm === 35.7 && h1250.slotCcMm === 38 && std8.blocks.length + std8.flags.length === 0
     && therm.blocks.length === 0 && therm.flags.length === 1 && /does not fit this U width: its slots are 35\.7 c\/c \(9\.6 wide\), the legs 32 c\/c/.test(therm.flags[0])
-    && std11.blocks.length === 0 && std11.flags.length === 1 && small.blocks.length === 1 && /does not go in/.test(small.blocks[0])
+    && std11.blocks.length === 0 && std11.flags.length === 0 && wide11.blocks.some(b => /does not fit this U width/.test(b)) && small.blocks.length === 1 && /does not go in/.test(small.blocks[0])
     && wide.blocks.length === 0 && wide.flags.some(f => /bracket for another tube/.test(f)) && gap4.blocks.some(b => /does not fit this U width/.test(b)),
-    JSON.stringify([therm, std11, small, wide, gap4]));
+    JSON.stringify([therm, std11, wide11, small, wide, gap4]));
   // A pitch typed in the fin item's notes, and a nipple set at the terminal end.
   const pInv = R.finDefaults({ pitchInv: 2.8 }), pAns = R.finDefaults({ pitchInv: 2.8, pitchAns: 4 });
   const notePitch = P.parseSizeNotes('MS Finns 8mm OD-28.44, ID-8.35, Pitch-2.9', 'fin').fields;
