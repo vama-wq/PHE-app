@@ -811,8 +811,11 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   // A Finished Goods U with brackets and no fins (owner, 24 Dec 2026: "there are
   // brackets in the heaters they are not there in the drawing"): drawn where her
   // clamp drawings put them (R.PLAIN_BRACKET_*).
+  // A production plain U with a bracket line (owner, 30 Dec 2026: "drawing did
+  // not add brackets even when the inventory is added for it"): drawn as on the
+  // Finished Goods sheet. A UL / QU keeps the bracket in the parts table only.
   const brk = fins.finned ? R.bracketsFor({ rem, ls, diaMm: d, set })
-    : fg ? (() => { const b = R.bracketsFor({ rem, ls, diaMm: d, set }); return b ? { ...b, plain: true } : null; })() : null;
+    : (fg || (!isUL && !isQU)) ? (() => { const b = R.bracketsFor({ rem, ls, diaMm: d, set }); return b ? { ...b, plain: true } : null; })() : null;
   // `order` is the set's fitting order (what she confirms once per set);
   // `stack` is this sheet's, with each nut named as the line drawn there.
   const stack = [...(R.FITTING_ORDER[set] || [])];
@@ -910,7 +913,7 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
     if (brkFig) p.figures.brackets = brkFig;
     finSheet = { fins: fins.code ? finFig : null, brackets: brkFig, odSource: finSize?.source || null, totalLengthMm: card.totalLengthMm };
   }
-  // ── A plain Finished Goods U with brackets: as her clamp drawings (24 Dec 2026) ──
+  // ── A plain U with brackets (Finished Goods 24 Dec, production 30 Dec 2026): as her clamp drawings ──
   if (!fins.finned && brk) {
     const brkSize = brk.code ? ps.sizes[brk.code] || null : null;
     const ansB = num('bracket_from_bend_mm'), ansE = num('bracket_from_end_mm');
