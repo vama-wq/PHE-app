@@ -220,6 +220,19 @@ function plusOf(given, text) {
   return nums.some(n => n == null) ? null : nums.reduce((a, n) => a + Number(n), 0);
 }
 
+// What went to rework on a printed row with a "+" (owner, 30 Dec 2026: in
+// "2+3+2" for a 2-pc card "rework is actually 2+3 as after using 5 they will
+// needed more 2 to make this"): everything issued beyond what the card needed —
+// the total less the printed quantity. "11+11" on 11 → 11, "44+06" on 44 → 6,
+// "20+4" on 24 → 0 (two lots, nothing reworked). No printed quantity: the parts
+// after the first.
+function reworkOf(l) {
+  if (!String(l.issued_written || '').includes('+')) return 0;
+  const total = Number(l.issued_total), printed = Number(l.printed_qty);
+  if (l.issued_total != null && Number.isFinite(total) && printed > 0) return Math.max(0, total - printed);
+  return plusOf(l.plus_qty, l.issued_written);
+}
+
 function proposeFromSlip({ read, card, scope, figures, inventory }) {
   const invByCode = new Map(inventory.map(i => [normNo(i.item_code), i]));
   const groups = new Map();   // inventory_item_id (or 'x:<n>') → collected sheet rows
@@ -232,7 +245,7 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
     const inv = invByCode.get(normNo(l.code)) || null;
     add(inv ? inv.id : `p:${i}`, inv, { source: 'printed', code_read: l.code, text: l.issued_written || '',
       total: l.issued_total, printed: Number(l.printed_qty) || 0, rework: !!l.rework_row, unclear: l.unclear,
-      scrap: l.scrap_total, unit: l.printed_unit, plus: plusOf(l.plus_qty, l.issued_written) });
+      scrap: l.scrap_total, unit: l.printed_unit, plus: reworkOf(l) });
   });
   (read.extras || []).forEach((x, i) => {
     const inv = x.item_code ? invByCode.get(normNo(x.item_code)) || null : null;
@@ -303,7 +316,7 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
     const plusVals = g.rows.map(r => r.plus);
     const plus = plusVals.every(p => p != null) ? plusVals.reduce((x, y) => x + Number(y), 0) : null;
     if (held) {
-      if (plus > 0) flags.push(`Sheet shows +${plus} — QC: check whether these went to rework.`);
+      if (plus > 0) flags.push(`${plus} issued beyond what the sheet needed — QC: check whether these went to rework.`);
       lines.push(base); continue;
     }
     if (sheet != null && !flags.some(x => /not a whole number|enter it by hand|not changed from the sheet|Locked/.test(x))) {
@@ -312,7 +325,9 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
         base.change = { kind: diff > 0 ? 'take' : 'give_back', qty: Math.abs(diff) };
         const scrapOnSheet = g.rows.reduce((a, r) => a + (Number(r.scrap) || 0), 0);
         if (diff > 0 && scrapOnSheet > 0) flags.push(`${scrapOnSheet} written as scrap — choose Scrap if that is what it was.`);
-        const big = Math.abs(diff) >= 3 && Math.abs(diff) > 0.5 * Math.max(sheet, base.app_has);
+        // a take the sheet's own "+" explains is not a surprise
+        const explained = diff > 0 && plus > 0 && Math.abs(diff - plus) < 1e-6;
+        const big = !explained && Math.abs(diff) >= 3 && Math.abs(diff) > 0.5 * Math.max(sheet, base.app_has);
         if (big) flags.push('Big difference — check the sheet before approving.');
         if (diff < 0 && Math.abs(diff) > net + 1e-6 && scope.kind === 'family') flags.push('More than this card took — the give-back is for the whole sheet.');
         base.default_on = !big && !unread && !g.rows.some(r => r.unclear) && scope.kind !== 'other';
@@ -329,18 +344,18 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
         : !f?.on_list ? "not on this item's list, so it cannot go to the rework bin" : null;
       const already = Number(f?.reworked) || 0;
       const want = Math.round(plus - already);
-      if (want <= 0) flags.push(`Sheet shows +${plus} — ${round(already, true)} already in the rework bin from ${scope.kind === 'family' ? 'these cards' : 'this card'}.`);
-      else if (cant) flags.push(`Sheet shows +${plus} — ${cant}. QC: check what happened to them.`);
+      if (want <= 0) flags.push(`${plus} issued beyond what the card needed — ${round(already, true)} already in the rework bin from ${scope.kind === 'family' ? 'these cards' : 'this card'}.`);
+      else if (cant) flags.push(`${plus} issued beyond what the card needed — ${cant}. QC: check what happened to them.`);
       else {
         const ch = base.change ? (base.change.kind === 'give_back' ? -base.change.qty : base.change.qty) : 0;
         const left = (Number(f.this_net) || 0) + (Number(f.this_bin) || 0) - (Number(f.this_reworked) || 0) + ch;
         const rw = Math.max(0, Math.min(want, Math.floor(left + 1e-9)));
         if (rw > 0) {
           base.rework = { qty: rw, default_on: scope.kind !== 'other' && (!base.change || base.default_on) };
-          flags.push(`Sheet shows +${plus}: ${rw} into the rework bin — QC: check they really went to rework (untick if they broke or were scrapped).`);
+          flags.push(`${plus} issued beyond what the card needed: ${rw} into the rework bin — QC: check they really went to rework (untick if they broke or were scrapped).`);
           if (rw < want) flags.push(`Only ${rw} can go in from this card (what it used).`);
         } else {
-          flags.push(`Sheet shows +${plus} — this card has none left to put in the rework bin. QC: check.`);
+          flags.push(`${plus} issued beyond what the card needed — this card has none left to put in the rework bin. QC: check.`);
         }
       }
     } else if (plus == null && g.rows.some(r => String(r.text || '').includes('+'))) {
