@@ -1,7 +1,8 @@
 const router = require('express').Router();
 const { getDB, logActivity } = require('../db');
 const { authenticate, authorize, withCustomerVisibility } = require('../middleware/auth');
-const { uploadQC, uploadChecklistPhoto } = require('../middleware/upload');
+const { uploadQC, uploadChecklistPhoto, uploadInventorySheet } = require('../middleware/upload');
+const { readSlip, pickScope, proposeFromSlip } = require('../lib/slipReader');
 const { settleItemInventory, resolveJobCardItemId, reverseReworkDeposit, deductPartialAtQC, deductFinsByLength, fgTakes, FINS_CODES, STAGE_CATEGORY_MAP } = require('../lib/inventoryDeduction');
 const rework = require('../lib/rework');
 const { takeLastStage } = require('../lib/lastStageTake');
@@ -646,7 +647,7 @@ async function inventoryView(db, cardId) {
   if (!card) return null;
   const itemId = await resolveJobCardItemId(db, card);
   const item = itemId ? await db.get(
-    'SELECT id, drawing_number, quantity, inventory_deducted FROM order_items WHERE id=$1', [itemId]) : null;
+    'SELECT id, drawing_number, quantity, inventory_deducted, tube_diameter FROM order_items WHERE id=$1', [itemId]) : null;
   const itemQty = Number(item?.quantity) || 0;
   const cardQty = Number(card.qty) || 0;
 
@@ -788,6 +789,9 @@ async function inventoryView(db, cardId) {
     },
     editable: card.status === 'inventory_qc' && !card.inventory_qc_at,
     counted_locked: held,
+    // the issued material slip photographed at Inventory QC (owner, 30 Dec 2026)
+    sheet: sheetSummary(await latestSheet(db, card.id)),
+    no_inventory: require('../lib/bom').noInventoryItem(item),
     routing: {
       route: card.qc_route, fg_qty: card.qc_fg_qty, dispatch_qty: card.qc_dispatch_qty,
       fg_location: card.qc_fg_location, split_notes: card.qc_split_notes,
@@ -803,6 +807,107 @@ async function inventoryView(db, cardId) {
     movements: moves,
     item_level: itemLevel,
     changes,
+  };
+}
+
+// ══ The issued sheet at Inventory QC (owner, 30 Dec 2026) ════════════════════
+// "when she clicks inventory qc she is first asked to add the sheet and then
+// shown what you scanned to approve". The photo is read (lib/slipReader.js),
+// compared with what the card — or, for a split card travelling with its
+// parent's sheet, the whole split family — took, and the proposed take more /
+// give back waits for QC's approval. Approving applies them as Inventory QC
+// changes marked "From the sheet"; QC then finishes the card as before.
+
+// The latest sheet of a card that still counts (a newer photo replaces an
+// older one). Never throws: the screen must open even if this table is missing.
+async function latestSheet(db, cardId) {
+  try {
+    return await db.get(
+      `SELECT s.*, cu.name AS created_by_name, au.name AS applied_by_name
+         FROM inventory_qc_sheets s
+         LEFT JOIN users cu ON cu.id = s.created_by LEFT JOIN users au ON au.id = s.applied_by
+        WHERE s.job_card_id=$1 AND s.status <> 'replaced' ORDER BY s.created_at DESC, s.id DESC LIMIT 1`, [cardId]);
+  } catch (e) {
+    console.error('[qc] inventory sheet lookup failed:', e.message);
+    return null;
+  }
+}
+function sheetSummary(s) {
+  if (!s) return null;
+  const read = s.read_json || {};
+  return {
+    id: s.id, status: s.status, file_path: s.file_path, file_name: s.file_name,
+    created_at: s.created_at, created_by_name: s.created_by_name || null,
+    applied_at: s.applied_at, applied_by_name: s.applied_by_name || null,
+    skip_reason: s.skip_reason || null,
+    readable: s.read_json ? !!read.readable : null,
+    changes_applied: Array.isArray(s.applied_changes) ? s.applied_changes : [],
+  };
+}
+
+// A card's split family: the card it was first split from and every card
+// split from that, with whether each one's stages are all taken.
+async function splitFamily(db, cardId) {
+  let root = await db.get('SELECT id, parent_job_card_id FROM job_cards WHERE id=$1', [cardId]);
+  for (let i = 0; root?.parent_job_card_id && i < 20; i++) {
+    const up = await db.get('SELECT id, parent_job_card_id FROM job_cards WHERE id=$1', [root.parent_job_card_id]);
+    if (!up) break;
+    root = up;
+  }
+  if (!root) return [];
+  const rows = await db.all(`
+    WITH RECURSIVE fam AS (
+      SELECT id FROM job_cards WHERE id=$1
+      UNION SELECT jc.id FROM job_cards jc JOIN fam ON jc.parent_job_card_id = fam.id)
+    SELECT jc.id, jc.job_card_no, jc.qty, jc.parent_job_card_id, jc.status
+      FROM job_cards jc JOIN fam ON fam.id = jc.id ORDER BY jc.id`, [root.id]);
+  // Through production by status, not by last_stage_taken_at: a split parent
+  // still being made can carry that date (ORD-214-26's 3979, 30 Dec 2026).
+  const through = ['qc_pending', 'inventory_qc', 'qc_approved', 'dispatched', 'resolved_dispatched', 'completed', 'rejected', 'replaced', 'cancelled'];
+  return rows.map(r => ({ id: r.id, job_card_no: r.job_card_no, qty: Number(r.qty) || 0,
+    parent_job_card_id: r.parent_job_card_id, status: r.status, done: through.includes(r.status) }));
+}
+
+// Per inventory item, over the cards the sheet covers: what left stock and
+// what came from the rework bin.
+async function sheetFigures(db, cards, cardId) {
+  const figures = new Map();
+  for (const c of cards) {
+    const v = await inventoryView(db, c.id);
+    if (!v) continue;
+    for (const i of v.items) {
+      const f = figures.get(i.inventory_item_id) || { item_code: i.item_code, name: i.name, unit: i.unit,
+        category: i.category, net: 0, from_bin: 0, material: !!i.material, locked: false };
+      f.net += Number(i.net) || 0;
+      f.from_bin += Number(i.from_rework_bin) || 0;
+      if (c.id === Number(cardId)) f.locked = !!i.locked;
+      figures.set(i.inventory_item_id, f);
+    }
+  }
+  return figures;
+}
+
+// What was read compared with the app, for QC to approve.
+async function sheetReview(db, cardId, sheet) {
+  const read = sheet?.read_json;
+  if (!read) return null;
+  if (!read.readable) return { readable: false, notes: read.notes || 'The sheet could not be read.' };
+  const tree = await splitFamily(db, cardId);
+  const card = tree.find(c => c.id === Number(cardId));
+  if (!card) return { readable: false, notes: 'Job card not found.' };
+  const scope = pickScope({ read, card, tree });
+  const sheetQty = Number(scope.slipQty) || scope.cards.reduce((a, c) => a + c.qty, 0);
+  const figures = await sheetFigures(db, scope.cards, cardId);
+  const inventory = await db.all('SELECT id, item_code, name, unit, TRIM(category) AS category FROM inventory_items');
+  const { lines, held } = proposeFromSlip({ read, card, scope, figures, inventory });
+  return {
+    readable: true,
+    job_card_no: read.job_card_no || null, slip_qty: read.slip_qty ?? null, order_code: read.order_code || null,
+    reprint: !!read.reprint, confidence: read.confidence || null, notes: read.notes || '',
+    notes_written: read.notes_written || [],
+    scope: { kind: scope.kind, target: scope.target || null, open: !!scope.open, sheet_qty: sheetQty,
+      cards: scope.cards.map(c => ({ id: c.id, job_card_no: c.job_card_no, qty: c.qty, done: c.done, status: c.status })) },
+    held, lines,
   };
 }
 
@@ -856,6 +961,134 @@ async function inventoryQcGate(db, id, userId, { forDone = false } = {}) {
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const fmtQ = (n) => String(r4(n));
 
+// The Inventory QC changes themselves, inside the caller's transaction — used
+// by a change made on the screen and by the changes approved from a scanned
+// sheet (owner, 30 Dec 2026). One bad change throws and refuses the lot.
+async function applyInventoryChanges(client, cardId, changes, userId) {
+  const tx = clientDb(client);
+  await client.query("SET LOCAL lock_timeout = '10s'");
+  const card = await tx.get(
+    `SELECT jc.*, o.order_code FROM job_cards jc JOIN orders o ON o.id = jc.order_id WHERE jc.id=$1 FOR UPDATE OF jc`,
+    [cardId]);
+  if (!card || card.status !== 'inventory_qc' || card.inventory_qc_at) throw httpError(400, 'This job card is not waiting for Inventory QC.');
+  const no = card.job_card_no;
+  const orderCode = card.order_code || `Order #${card.order_id}`;
+  const itemId = await resolveJobCardItemId(tx, card);
+  const item = itemId ? await tx.get('SELECT id, drawing_number, tube_material, tube_diameter FROM order_items WHERE id=$1', [itemId]) : null;
+  // A 6 mm heater takes no inventory (owner, 25 Dec 2026; lib/bom.js): Inventory QC changes no stock for it.
+  if (require('../lib/bom').noInventoryItem(item)) throw httpError(400, `${require('../lib/bom').NO_INVENTORY_MSG} Inventory QC has nothing to change for this card — press Inventory QC done.`);
+  const where = `${orderCode}${item?.drawing_number ? ` · ${item.drawing_number}` : ''}`;
+  const held = isHeldCard(card);
+
+  // The items the card's Stage 4/5/6 take from stock, so their per-card
+  // figures on job_cards stay in step (a Stage undo puts back exactly those).
+  const s1 = await tx.get('SELECT value1 FROM production_checklist WHERE job_card_id=$1 AND stage_no=1', [card.id]);
+  const tubeInv = item ? await invByCode(tx, item.tube_material, 'tube') : null;
+  const gaugeInv = await invByCode(tx, s1?.value1, 'spring guage');
+  const pvcInv = item ? await invByCode(tx, pvcCodeFor(item.tube_diameter), 'bush') : null;
+  const mgoInv = await invByCode(tx, MGO_CODE, 'powder');
+  const cardCols = (invId) => {
+    if (tubeInv && invId === tubeInv.id) return { used: 'tube_used_qty', scrap: 'tube_scrap_qty', flag: 'tube_deducted' };
+    if (gaugeInv && invId === gaugeInv.id) return { used: 'coil_used_qty', scrap: 'coil_scrap_qty', flag: 'coil_deducted' };
+    if (pvcInv && invId === pvcInv.id) return { used: 'fill_pvc_qty', scrap: 'fill_pvc_qty', flag: 'fill_deducted' };
+    if (mgoInv && invId === mgoInv.id) return { used: 'fill_mgo_qty', scrap: 'fill_mgo_qty', flag: 'fill_deducted' };
+    return null;
+  };
+  const bumpCard = async (col, flag, delta) => {
+    await tx.run(`UPDATE job_cards SET ${col} = GREATEST(0, COALESCE(${col},0) + $1)${delta > 0 ? `, ${flag} = TRUE` : ''} WHERE id=$2`,
+      [delta, card.id]);
+  };
+
+  const applied = [];
+  const touched = new Set();
+  for (const ch of changes) {
+    const invId = parseInt(ch?.inventory_item_id, 10);
+    const kind = ch?.kind;
+    const qty = Number(ch?.qty);
+    const note = String(ch?.note || '').trim().slice(0, 500);
+    if (!invId) throw httpError(400, 'Each change needs an inventory item.');
+    if (!['take', 'give_back', 'scrap', 'rework'].includes(kind)) throw httpError(400, `Unknown change "${kind}" — use take, give_back, scrap or rework.`);
+    if (!Number.isFinite(qty) || !(qty > 0)) throw httpError(400, 'Each change needs a quantity above 0.');
+    const q = r4(qty);
+    const inv = await tx.get(
+      'SELECT id, item_code, name, unit, TRIM(category) AS category FROM inventory_items WHERE id=$1 FOR UPDATE', [invId]);
+    if (!inv) throw httpError(400, `Inventory item #${invId} not found.`);
+    const unit = inv.unit || '';
+    if (isCountedItem(inv.item_code) && held) {
+      throw httpError(400, `${inv.item_code}: this card was through QC or dispatched before Inventory QC, so it no longer changes ${inv.item_code} stock (owner, 6 Oct 2026).`);
+    }
+    const line = item ? await tx.get(
+      'SELECT * FROM order_item_inventory WHERE order_item_id=$1 AND inventory_item_id=$2 ORDER BY id LIMIT 1', [item.id, invId]) : null;
+    const tag = note ? ` | ${note}` : '';
+    let desc;
+
+    if (kind === 'rework') {
+      // Recovered whole pieces into the rework bin — same rules as at the
+      // old QC approval: on this item's list, counted in pieces, whole, and
+      // never more than this card took of it (all deposits together).
+      if (!line) throw httpError(400, `Rework: ${inv.item_code} is not on this item's inventory.`);
+      if (FINS_CODES.includes(inv.item_code) || !rework.isPieceUnit(inv.unit)) {
+        throw httpError(400, `Rework: ${inv.item_code} is measured in ${inv.unit || 'a non-piece unit'} — only counted parts can be reworked.`);
+      }
+      if (!Number.isInteger(qty)) throw httpError(400, `Rework: ${inv.item_code} must be a whole number of pieces (got ${qty}).`);
+      const m = cardMoveMatch('t', no);
+      const took = await tx.get(
+        `SELECT COALESCE(SUM(CASE WHEN t.transaction_type='dispatch_to_production' THEN t.quantity
+                                  WHEN t.transaction_type='return_from_production' THEN -t.quantity ELSE 0 END),0)::float AS n
+           FROM inventory_transactions t WHERE t.item_id=$5 AND ${m.sql}`, [card.id, ...m.params, invId]);
+      const rm = cardMoveMatch('r', no);
+      const bin = await tx.get(
+        `SELECT COALESCE(SUM(CASE WHEN r.kind='draw' THEN r.qty ELSE 0 END),0)::float AS drawn,
+                COALESCE(SUM(CASE WHEN r.kind='deposit' THEN r.qty WHEN r.kind='reversal' THEN -r.qty ELSE 0 END),0)::float AS deposited
+           FROM inventory_rework_moves r WHERE r.item_id=$5 AND ${rm.sql}`, [card.id, ...rm.params, invId]);
+      const cap = Math.floor(Number(took.n) + Number(bin.drawn) - Number(bin.deposited) + 1e-9);
+      if (qty > cap) throw httpError(400, `Rework: ${inv.item_code} — ${qty} is more than this card used (${Math.max(cap, 0)} left to rework).`);
+      await rework.move(tx, { itemId: invId, kind: 'deposit', qty,
+        ref: { order_id: card.order_id, order_item_id: item?.id || null, job_card_id: card.id, order_code: card.order_code,
+               job_card_no: no, drawing_number: item?.drawing_number },
+        notes: `Recovered at Inventory QC of ${no}${note ? ` — ${note}` : ''}`, userId });
+      desc = `Inventory QC: rework ${fmtQ(q)} ${unit} ${inv.item_code} from ${no} into the rework bin`;
+    } else {
+      const label = { take: 'took more', give_back: 'gave back', scrap: 'scrap' }[kind];
+      const moveNote = `Inventory QC — ${label} | ${where} (JC ${no})${tag}`;
+      const type = kind === 'give_back' ? 'return_from_production' : kind === 'scrap' ? 'scrap' : 'dispatch_to_production';
+      if (isMaterial(inv)) {
+        // Tube, coil wire, filling bush, MgO: by FIFO lots, as the stages take them.
+        // Tagged 'inventory_qc', not 'bom': QC's correction is this card's
+        // own — the line's figures and later list corrections never see it.
+        const opts = { note: moveNote, userId, jobCardId: card.id,
+          orderItemId: item?.id || null, source: 'inventory_qc' };
+        if (kind === 'give_back') await returnFifo(tx, invId, q, opts);
+        else await consumeFifo(tx, invId, q, { ...opts, type });
+        const cols = cardCols(invId);
+        if (cols) await bumpCard(kind === 'scrap' ? cols.scrap : cols.used, cols.flag, kind === 'give_back' ? -q : q);
+      } else {
+        const sign = kind === 'give_back' ? 1 : -1;
+        const after = Number((await tx.get(
+          'UPDATE inventory_items SET current_stock = current_stock + $1 WHERE id=$2 RETURNING current_stock', [sign * q, invId])).current_stock);
+        await recordMove(tx, { itemId: invId, type, qty: q, balanceAfter: after, notes: moveNote, userId,
+          orderItemId: item?.id || null, source: 'inventory_qc', jobCardId: card.id });
+      }
+      // The order line's figures (qty_deducted / qty_waived) are left alone:
+      // this card used more or less than the list says, which neither changes
+      // what its sibling cards take nor reopens the line for a later settle.
+      desc = kind === 'take' ? `Inventory QC: took ${fmtQ(q)} ${unit} ${inv.item_code} more for ${no}`
+        : kind === 'give_back' ? `Inventory QC: gave back ${fmtQ(q)} ${unit} ${inv.item_code} from ${no}`
+        : `Inventory QC: scrap ${fmtQ(q)} ${unit} ${inv.item_code} on ${no}`;
+      touched.add(invId);
+    }
+    await tx.run(
+      `INSERT INTO activity_log (order_id, job_card_id, activity_type, description, created_by) VALUES ($1,$2,'inventory_qc',$3,$4)`,
+      [card.order_id, card.id, `${desc.replace(/\s+/g, ' ')}${note ? ` — ${note}` : ''}`, userId]);
+    applied.push({ inventory_item_id: invId, item_code: inv.item_code, kind, qty: q, unit });
+  }
+  // Stock may go below zero (production is never blocked) — flagged here.
+  const negative = touched.size ? await tx.all(
+    `SELECT id AS inventory_item_id, item_code, current_stock::float AS current_stock, unit
+       FROM inventory_items WHERE id = ANY($1) AND current_stock < 0 ORDER BY item_code`, [[...touched]]) : [];
+  return { applied, negative };
+}
+
 // Body: { changes: [{ inventory_item_id, kind: 'take'|'give_back'|'scrap'|'rework', qty, note }] }
 // All in one transaction: one bad change refuses the lot, nothing half-done.
 router.post('/:id/inventory/adjust', authenticate, authorize('design', 'owner', 'admin'), async (req, res) => {
@@ -870,134 +1103,113 @@ router.post('/:id/inventory/adjust', authenticate, authorize('design', 'owner', 
   let result;
   try {
     result = await db.withTransaction(async (client) => {
-      const tx = clientDb(client);
-      await client.query("SET LOCAL lock_timeout = '10s'");
-      const card = await tx.get(
-        `SELECT jc.*, o.order_code FROM job_cards jc JOIN orders o ON o.id = jc.order_id WHERE jc.id=$1 FOR UPDATE OF jc`,
-        [req.params.id]);
-      if (!card || card.status !== 'inventory_qc' || card.inventory_qc_at) throw httpError(400, 'This job card is not waiting for Inventory QC.');
-      const no = card.job_card_no;
-      const orderCode = card.order_code || `Order #${card.order_id}`;
-      const itemId = await resolveJobCardItemId(tx, card);
-      const item = itemId ? await tx.get('SELECT id, drawing_number, tube_material, tube_diameter FROM order_items WHERE id=$1', [itemId]) : null;
-      // A 6 mm heater takes no inventory (owner, 25 Dec 2026; lib/bom.js): Inventory QC changes no stock for it.
-      if (require('../lib/bom').noInventoryItem(item)) throw httpError(400, `${require('../lib/bom').NO_INVENTORY_MSG} Inventory QC has nothing to change for this card — press Inventory QC done.`);
-      const where = `${orderCode}${item?.drawing_number ? ` · ${item.drawing_number}` : ''}`;
-      const held = isHeldCard(card);
-
-      // The items the card's Stage 4/5/6 take from stock, so their per-card
-      // figures on job_cards stay in step (a Stage undo puts back exactly those).
-      const s1 = await tx.get('SELECT value1 FROM production_checklist WHERE job_card_id=$1 AND stage_no=1', [card.id]);
-      const tubeInv = item ? await invByCode(tx, item.tube_material, 'tube') : null;
-      const gaugeInv = await invByCode(tx, s1?.value1, 'spring guage');
-      const pvcInv = item ? await invByCode(tx, pvcCodeFor(item.tube_diameter), 'bush') : null;
-      const mgoInv = await invByCode(tx, MGO_CODE, 'powder');
-      const cardCols = (invId) => {
-        if (tubeInv && invId === tubeInv.id) return { used: 'tube_used_qty', scrap: 'tube_scrap_qty', flag: 'tube_deducted' };
-        if (gaugeInv && invId === gaugeInv.id) return { used: 'coil_used_qty', scrap: 'coil_scrap_qty', flag: 'coil_deducted' };
-        if (pvcInv && invId === pvcInv.id) return { used: 'fill_pvc_qty', scrap: 'fill_pvc_qty', flag: 'fill_deducted' };
-        if (mgoInv && invId === mgoInv.id) return { used: 'fill_mgo_qty', scrap: 'fill_mgo_qty', flag: 'fill_deducted' };
-        return null;
-      };
-      const bumpCard = async (col, flag, delta) => {
-        await tx.run(`UPDATE job_cards SET ${col} = GREATEST(0, COALESCE(${col},0) + $1)${delta > 0 ? `, ${flag} = TRUE` : ''} WHERE id=$2`,
-          [delta, card.id]);
-      };
-
-      const applied = [];
-      const touched = new Set();
-      for (const ch of changes) {
-        const invId = parseInt(ch?.inventory_item_id, 10);
-        const kind = ch?.kind;
-        const qty = Number(ch?.qty);
-        const note = String(ch?.note || '').trim().slice(0, 500);
-        if (!invId) throw httpError(400, 'Each change needs an inventory item.');
-        if (!['take', 'give_back', 'scrap', 'rework'].includes(kind)) throw httpError(400, `Unknown change "${kind}" — use take, give_back, scrap or rework.`);
-        if (!Number.isFinite(qty) || !(qty > 0)) throw httpError(400, 'Each change needs a quantity above 0.');
-        const q = r4(qty);
-        const inv = await tx.get(
-          'SELECT id, item_code, name, unit, TRIM(category) AS category FROM inventory_items WHERE id=$1 FOR UPDATE', [invId]);
-        if (!inv) throw httpError(400, `Inventory item #${invId} not found.`);
-        const unit = inv.unit || '';
-        if (isCountedItem(inv.item_code) && held) {
-          throw httpError(400, `${inv.item_code}: this card was through QC or dispatched before Inventory QC, so it no longer changes ${inv.item_code} stock (owner, 6 Oct 2026).`);
-        }
-        const line = item ? await tx.get(
-          'SELECT * FROM order_item_inventory WHERE order_item_id=$1 AND inventory_item_id=$2 ORDER BY id LIMIT 1', [item.id, invId]) : null;
-        const tag = note ? ` | ${note}` : '';
-        let desc;
-
-        if (kind === 'rework') {
-          // Recovered whole pieces into the rework bin — same rules as at the
-          // old QC approval: on this item's list, counted in pieces, whole, and
-          // never more than this card took of it (all deposits together).
-          if (!line) throw httpError(400, `Rework: ${inv.item_code} is not on this item's inventory.`);
-          if (FINS_CODES.includes(inv.item_code) || !rework.isPieceUnit(inv.unit)) {
-            throw httpError(400, `Rework: ${inv.item_code} is measured in ${inv.unit || 'a non-piece unit'} — only counted parts can be reworked.`);
-          }
-          if (!Number.isInteger(qty)) throw httpError(400, `Rework: ${inv.item_code} must be a whole number of pieces (got ${qty}).`);
-          const m = cardMoveMatch('t', no);
-          const took = await tx.get(
-            `SELECT COALESCE(SUM(CASE WHEN t.transaction_type='dispatch_to_production' THEN t.quantity
-                                      WHEN t.transaction_type='return_from_production' THEN -t.quantity ELSE 0 END),0)::float AS n
-               FROM inventory_transactions t WHERE t.item_id=$5 AND ${m.sql}`, [card.id, ...m.params, invId]);
-          const rm = cardMoveMatch('r', no);
-          const bin = await tx.get(
-            `SELECT COALESCE(SUM(CASE WHEN r.kind='draw' THEN r.qty ELSE 0 END),0)::float AS drawn,
-                    COALESCE(SUM(CASE WHEN r.kind='deposit' THEN r.qty WHEN r.kind='reversal' THEN -r.qty ELSE 0 END),0)::float AS deposited
-               FROM inventory_rework_moves r WHERE r.item_id=$5 AND ${rm.sql}`, [card.id, ...rm.params, invId]);
-          const cap = Math.floor(Number(took.n) + Number(bin.drawn) - Number(bin.deposited) + 1e-9);
-          if (qty > cap) throw httpError(400, `Rework: ${inv.item_code} — ${qty} is more than this card used (${Math.max(cap, 0)} left to rework).`);
-          await rework.move(tx, { itemId: invId, kind: 'deposit', qty,
-            ref: { order_id: card.order_id, order_item_id: item?.id || null, job_card_id: card.id, order_code: card.order_code,
-                   job_card_no: no, drawing_number: item?.drawing_number },
-            notes: `Recovered at Inventory QC of ${no}${note ? ` — ${note}` : ''}`, userId });
-          desc = `Inventory QC: rework ${fmtQ(q)} ${unit} ${inv.item_code} from ${no} into the rework bin`;
-        } else {
-          const label = { take: 'took more', give_back: 'gave back', scrap: 'scrap' }[kind];
-          const moveNote = `Inventory QC — ${label} | ${where} (JC ${no})${tag}`;
-          const type = kind === 'give_back' ? 'return_from_production' : kind === 'scrap' ? 'scrap' : 'dispatch_to_production';
-          if (isMaterial(inv)) {
-            // Tube, coil wire, filling bush, MgO: by FIFO lots, as the stages take them.
-            // Tagged 'inventory_qc', not 'bom': QC's correction is this card's
-            // own — the line's figures and later list corrections never see it.
-            const opts = { note: moveNote, userId, jobCardId: card.id,
-              orderItemId: item?.id || null, source: 'inventory_qc' };
-            if (kind === 'give_back') await returnFifo(tx, invId, q, opts);
-            else await consumeFifo(tx, invId, q, { ...opts, type });
-            const cols = cardCols(invId);
-            if (cols) await bumpCard(kind === 'scrap' ? cols.scrap : cols.used, cols.flag, kind === 'give_back' ? -q : q);
-          } else {
-            const sign = kind === 'give_back' ? 1 : -1;
-            const after = Number((await tx.get(
-              'UPDATE inventory_items SET current_stock = current_stock + $1 WHERE id=$2 RETURNING current_stock', [sign * q, invId])).current_stock);
-            await recordMove(tx, { itemId: invId, type, qty: q, balanceAfter: after, notes: moveNote, userId,
-              orderItemId: item?.id || null, source: 'inventory_qc', jobCardId: card.id });
-          }
-          // The order line's figures (qty_deducted / qty_waived) are left alone:
-          // this card used more or less than the list says, which neither changes
-          // what its sibling cards take nor reopens the line for a later settle.
-          desc = kind === 'take' ? `Inventory QC: took ${fmtQ(q)} ${unit} ${inv.item_code} more for ${no}`
-            : kind === 'give_back' ? `Inventory QC: gave back ${fmtQ(q)} ${unit} ${inv.item_code} from ${no}`
-            : `Inventory QC: scrap ${fmtQ(q)} ${unit} ${inv.item_code} on ${no}`;
-          touched.add(invId);
-        }
-        await tx.run(
-          `INSERT INTO activity_log (order_id, job_card_id, activity_type, description, created_by) VALUES ($1,$2,'inventory_qc',$3,$4)`,
-          [card.order_id, card.id, `${desc.replace(/\s+/g, ' ')}${note ? ` — ${note}` : ''}`, userId]);
-        applied.push({ inventory_item_id: invId, item_code: inv.item_code, kind, qty: q, unit });
-      }
-      // Stock may go below zero (production is never blocked) — flagged here.
-      const negative = touched.size ? await tx.all(
-        `SELECT id AS inventory_item_id, item_code, current_stock::float AS current_stock, unit
-           FROM inventory_items WHERE id = ANY($1) AND current_stock < 0 ORDER BY item_code`, [[...touched]]) : [];
-      return { applied, negative };
+      return applyInventoryChanges(client, req.params.id, changes, userId);
     });
   } catch (e) {
     if (e.status) return res.status(e.status).json({ error: e.message });
     throw e;
   }
   res.json({ message: `${result.applied.length} change${result.applied.length === 1 ? '' : 's'} saved`, ...result });
+});
+
+// The card's sheet: the latest one, and — while it waits for approval — what
+// was read compared with the app.
+router.get('/:id/inventory/sheet', authenticate, authorize('design', 'owner', 'admin'), async (req, res) => {
+  const db = getDB();
+  const sheet = await latestSheet(db, req.params.id);
+  const review = sheet?.status === 'read' ? await sheetReview(db, req.params.id, sheet) : null;
+  res.json({ sheet: sheetSummary(sheet), review });
+});
+
+// Add the sheet's photo: kept on the card, read, and compared. Nothing in
+// stock changes until QC approves.
+router.post('/:id/inventory/sheet', authenticate, authorize('design', 'owner', 'admin'), ...uploadInventorySheet, async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Add the photo of the sheet.' });
+  const db = getDB();
+  // The card's last-stage take must be in, so the sheet is compared with what
+  // really left stock (taken here if it had not been).
+  let gate = await inventoryQcGate(db, req.params.id, req.user.id);
+  if (gate.code === 'LAST_STAGE_JUST_TAKEN') gate = await inventoryQcGate(db, req.params.id, req.user.id);
+  if (!gate.jc) return res.status(gate.status).json({ error: gate.error, code: gate.code });
+  const card = await db.get(
+    `SELECT jc.id, jc.job_card_no, jc.qty, jc.drawing_no, jc.order_id, o.order_code
+       FROM job_cards jc JOIN orders o ON o.id = jc.order_id WHERE jc.id=$1`, [req.params.id]);
+  const inventory = await db.all('SELECT id, item_code, name, unit, TRIM(category) AS category FROM inventory_items ORDER BY item_code');
+  let read;
+  try {
+    read = await readSlip({ buffer: req.file.buffer, mimetype: req.file.mimetype, card, inventory });
+  } catch (e) {
+    console.error('[qc] sheet read failed:', e.message);
+    read = { readable: false, notes: 'The sheet could not be read just now — try again in a minute.' };
+  }
+  const row = await db.withTransaction(async (client) => {
+    const tx = clientDb(client);
+    await client.query("SET LOCAL lock_timeout = '10s'");
+    await tx.run("UPDATE inventory_qc_sheets SET status='replaced' WHERE job_card_id=$1 AND status='read'", [card.id]);
+    return tx.get(
+      `INSERT INTO inventory_qc_sheets (job_card_id, status, file_path, file_name, read_json, created_by)
+       VALUES ($1,'read',$2,$3,$4,$5) RETURNING *`,
+      [card.id, req.file.storagePath, req.file.originalname, JSON.stringify(read), req.user.id]);
+  });
+  await logActivity(card.order_id, card.id, 'inventory_qc_sheet',
+    `Inventory QC: sheet photo added for ${card.job_card_no}${read.readable ? '' : ' — it could not be read'}`, req.user.id);
+  const sheet = await latestSheet(db, card.id);
+  res.json({ sheet: sheetSummary(sheet || row), review: await sheetReview(db, card.id, row) });
+});
+
+// Approve what was read: the chosen changes go in as Inventory QC changes
+// marked "From the sheet", and the sheet is closed — all in one transaction.
+// No changes is fine (the sheet matched the app).
+router.post('/:id/inventory/sheet/:sheetId/approve', authenticate, authorize('design', 'owner', 'admin'), async (req, res) => {
+  const changes = Array.isArray(req.body?.changes) ? req.body.changes : [];
+  if (changes.length > 100) return res.status(400).json({ error: 'Too many changes in one go — send at most 100.' });
+  const db = getDB();
+  const gate = await inventoryQcGate(db, req.params.id, req.user.id);
+  if (!gate.jc) return res.status(gate.status).json({ error: gate.error, code: gate.code });
+  const userId = req.user.id;
+  let result;
+  try {
+    result = await db.withTransaction(async (client) => {
+      const tx = clientDb(client);
+      await client.query("SET LOCAL lock_timeout = '10s'");
+      const sheet = await tx.get('SELECT * FROM inventory_qc_sheets WHERE id=$1 AND job_card_id=$2 FOR UPDATE', [req.params.sheetId, req.params.id]);
+      if (!sheet) throw httpError(404, 'Sheet not found.');
+      if (sheet.status !== 'read') {
+        throw httpError(400, sheet.status === 'applied' ? 'This sheet is already approved.' : 'A newer photo replaced this sheet — open Inventory QC again.');
+      }
+      const marked = changes.map(c => ({ ...c, note: `From the sheet${String(c?.note || '').trim() ? `: ${String(c.note).trim()}` : ''}` }));
+      const out = marked.length ? await applyInventoryChanges(client, req.params.id, marked, userId) : { applied: [], negative: [] };
+      await tx.run(`UPDATE inventory_qc_sheets SET status='applied', applied_by=$2, applied_at=NOW(), applied_changes=$3 WHERE id=$1`,
+        [sheet.id, userId, JSON.stringify(out.applied)]);
+      await tx.run(
+        `INSERT INTO activity_log (order_id, job_card_id, activity_type, description, created_by) VALUES ($1,$2,'inventory_qc_sheet',$3,$4)`,
+        [gate.jc.order_id, gate.jc.id, `Inventory QC: sheet approved for ${gate.jc.job_card_no} — ${out.applied.length ? `${out.applied.length} change${out.applied.length === 1 ? '' : 's'} from it` : 'it matched, nothing changed'}`, userId]);
+      return out;
+    });
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+  res.json({ message: result.applied.length ? `${result.applied.length} change${result.applied.length === 1 ? '' : 's'} from the sheet saved` : 'Sheet approved — nothing to change', ...result });
+});
+
+// No sheet for this card: said why, and the screen opens without one.
+router.post('/:id/inventory/sheet/skip', authenticate, authorize('design', 'owner', 'admin'), async (req, res) => {
+  const reason = String(req.body?.reason || '').trim().slice(0, 300);
+  if (!reason) return res.status(400).json({ error: 'Say why there is no sheet for this card.' });
+  const db = getDB();
+  const jc = await db.get('SELECT id, job_card_no, order_id, status, inventory_qc_at FROM job_cards WHERE id=$1', [req.params.id]);
+  if (!jc) return res.status(404).json({ error: 'Not found' });
+  if (jc.status !== 'inventory_qc' || jc.inventory_qc_at) return res.status(400).json({ error: 'This job card is not waiting for Inventory QC.' });
+  await db.withTransaction(async (client) => {
+    const tx = clientDb(client);
+    await client.query("SET LOCAL lock_timeout = '10s'");
+    await tx.run("UPDATE inventory_qc_sheets SET status='replaced' WHERE job_card_id=$1 AND status='read'", [jc.id]);
+    await tx.run(`INSERT INTO inventory_qc_sheets (job_card_id, status, skip_reason, created_by) VALUES ($1,'skipped',$2,$3)`,
+      [jc.id, reason, req.user.id]);
+  });
+  await logActivity(jc.order_id, jc.id, 'inventory_qc_sheet', `Inventory QC: no sheet for ${jc.job_card_no} — ${reason}`, req.user.id);
+  res.json({ message: 'Carrying on without a sheet' });
 });
 
 // Inventory QC done: carry out what Product QC recorded — Finished Goods intake
@@ -1105,3 +1317,5 @@ router.put('/:id/inventory-done', authenticate, authorize('design', 'owner', 'ad
 });
 
 module.exports = router;
+module.exports.sheetReview = sheetReview;     // for scripts
+module.exports.inventoryView = inventoryView; // for scripts

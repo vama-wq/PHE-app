@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../lib/api';
 import Modal from '../../components/ui/Modal';
+import InventorySheetStep, { SheetBox } from './InventorySheetStep';
 import StatusBadge from '../../components/ui/StatusBadge';
 import { fmtDateTime } from '../../lib/utils';
 import {
@@ -70,6 +71,7 @@ export default function InventoryQCScreen({ cardId, onClose, onChanged }) {
   const [showDone, setShowDone] = useState(false);
   const [showMoves, setShowMoves] = useState(false);
   const [inventory, setInventory] = useState(null); // full inventory list for Add / Swap
+  const [addingSheet, setAddingSheet] = useState(false); // "Add another sheet" pressed
 
   const load = async () => {
     try {
@@ -134,11 +136,21 @@ export default function InventoryQCScreen({ cardId, onClose, onChanged }) {
     }
   };
 
+  // The issued sheet comes first (owner, 30 Dec 2026): approved or skipped,
+  // the usual screen opens with what it changed.
+  const sheetDone = async (message, negative = []) => {
+    setAddingSheet(false);
+    setNotice({ tone: negative.length ? 'amber' : 'green', text: message, negative });
+    await load();
+    onChanged?.();
+  };
+
   const card = view?.card;
   const title = card ? `Inventory QC — ${card.job_card_no}` : 'Inventory QC';
   const editable = !!view?.editable;
   const canFinish = card?.status === 'inventory_qc';
   const negativeItems = (view?.items || []).filter(i => i.current_stock != null && Number(i.current_stock) < 0);
+  const sheetMode = editable && !view?.no_inventory && (addingSheet || !view?.sheet || view.sheet.status === 'read');
 
   return (
     <>
@@ -197,6 +209,10 @@ export default function InventoryQCScreen({ cardId, onClose, onChanged }) {
             </div>
           )}
 
+          {sheetMode ? (
+            <InventorySheetStep cardId={cardId} card={card} sheet={view.sheet} adding={addingSheet}
+              onDone={sheetDone} onCancel={() => setAddingSheet(false)} />
+          ) : (<>
           {!editable && (
             <div className="rounded-lg px-3 py-2 text-sm border bg-gray-50 border-gray-200 text-gray-700 flex items-center gap-2">
               <Lock size={14} className="text-gray-500 flex-shrink-0" />
@@ -257,6 +273,8 @@ export default function InventoryQCScreen({ cardId, onClose, onChanged }) {
               This card was through QC or dispatched before Inventory QC went live, so tube and NUT-BR-M4-08 stay as they are on it.
             </div>
           )}
+
+          <SheetBox sheet={view.sheet} editable={editable && !view.no_inventory} onAddAnother={() => setAddingSheet(true)} />
 
           {/* ── Items ── */}
           <div className="border border-gray-200 rounded-lg overflow-hidden">
@@ -407,6 +425,7 @@ export default function InventoryQCScreen({ cardId, onClose, onChanged }) {
               </button>
             )}
           </div>
+          </>)}
         </div>
       )}
     </Modal>

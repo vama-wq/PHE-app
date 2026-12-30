@@ -160,6 +160,8 @@ const uploaders = {
   esslReport:      makeUploader('essl-reports',       fileFilter, 25),
   debitNote:       makeUploader('debit-notes',        fileFilter),
   capaPhoto:       makeUploader('capa-photos',        imageOnlyFilter, 10),
+  // the issued material slip, photographed at Inventory QC (owner, 30 Dec 2026)
+  inventorySheet:  makeUploader('inventory-sheets',   fileFilter),
 };
 
 // Purchase-item QC takes TWO groups in one request: the material image plus
@@ -208,6 +210,7 @@ module.exports = {
   uploadPackage:         [uploaders.package.upload.single('file'),          uploaders.package.pushToStorage],
   uploadDispatch:        [uploaders.dispatch.upload.single('file'),         uploaders.dispatch.pushToStorage],
   uploadQC:              [uploaders.qc.upload.single('file'),               uploaders.qc.pushToStorage],
+  uploadInventorySheet:  [uploaders.inventorySheet.upload.single('file'),   uploaders.inventorySheet.pushToStorage],
   uploadOrderDrawing:    [uploaders.orderDrawing.upload.single('file'),     uploaders.orderDrawing.pushToStorage],
   uploadOrderItemImage:  [uploaders.orderItemImage.upload.array('images',40), uploaders.orderItemImage.pushToStorage],
   uploadJobCard:         [uploaders.jobCard.upload.single('file'),          uploaders.jobCard.pushToStorage],

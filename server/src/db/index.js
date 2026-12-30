@@ -2708,6 +2708,25 @@ async function initDB(retries = 20, delayMs = 10000) {
     await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS stock_qty_in NUMERIC`);
     await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS conversion_note TEXT`);
 
+    // The issued material slip photographed at Inventory QC (owner, 30 Dec
+    // 2026): what was read from it, and what QC approved. 'read' waits for
+    // approval; a newer photo marks the older one 'replaced'.
+    await pool.query(`CREATE TABLE IF NOT EXISTS inventory_qc_sheets (
+      id SERIAL PRIMARY KEY,
+      job_card_id INTEGER NOT NULL REFERENCES job_cards(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('read','applied','replaced','skipped')),
+      file_path TEXT,
+      file_name TEXT,
+      read_json JSONB,
+      skip_reason TEXT,
+      applied_changes JSONB,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      applied_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      applied_at TIMESTAMPTZ
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_iqc_sheets_card ON inventory_qc_sheets(job_card_id, created_at DESC)`);
+
       // Seed default users only on first run (empty table)
       const { rows } = await pool.query('SELECT COUNT(*) AS c FROM users');
       if (parseInt(rows[0].c, 10) === 0) {
