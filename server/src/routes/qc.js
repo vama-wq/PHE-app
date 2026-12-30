@@ -868,8 +868,9 @@ async function splitFamily(db, cardId) {
     parent_job_card_id: r.parent_job_card_id, status: r.status, done: through.includes(r.status) }));
 }
 
-// Per inventory item, over the cards the sheet covers: what left stock and
-// what came from the rework bin.
+// Per inventory item, over the cards the sheet covers: what left stock, what
+// came from the rework bin and what went into it — and the card at Inventory
+// QC's own figures, for a rework deposit.
 async function sheetFigures(db, cards, cardId) {
   const figures = new Map();
   for (const c of cards) {
@@ -877,10 +878,16 @@ async function sheetFigures(db, cards, cardId) {
     if (!v) continue;
     for (const i of v.items) {
       const f = figures.get(i.inventory_item_id) || { item_code: i.item_code, name: i.name, unit: i.unit,
-        category: i.category, net: 0, from_bin: 0, material: !!i.material, locked: false };
+        category: i.category, net: 0, from_bin: 0, reworked: 0, material: !!i.material, locked: false,
+        on_list: false, this_net: 0, this_bin: 0, this_reworked: 0 };
       f.net += Number(i.net) || 0;
       f.from_bin += Number(i.from_rework_bin) || 0;
-      if (c.id === Number(cardId)) f.locked = !!i.locked;
+      f.reworked += Number(i.reworked) || 0;   // put into the rework bin
+      if (c.id === Number(cardId)) {
+        // the card at Inventory QC: a rework deposit is checked against what it used
+        f.locked = !!i.locked; f.on_list = !!i.on_list || !!i.terminal;
+        f.this_net = Number(i.net) || 0; f.this_bin = Number(i.from_rework_bin) || 0; f.this_reworked = Number(i.reworked) || 0;
+      }
       figures.set(i.inventory_item_id, f);
     }
   }
@@ -1026,7 +1033,12 @@ async function applyInventoryChanges(client, cardId, changes, userId) {
       // Recovered whole pieces into the rework bin — same rules as at the
       // old QC approval: on this item's list, counted in pieces, whole, and
       // never more than this card took of it (all deposits together).
-      if (!line) throw httpError(400, `Rework: ${inv.item_code} is not on this item's inventory.`);
+      if (!line) {
+        // The card's own terminal pins (lib/terminals.js) are its list for pins
+        // (owner, 30 Dec 2026: a "+" on the sheet's pin line goes to the rework bin).
+        const pins = noTerminals(card) ? [] : await readTerminals(tx, card.id);
+        if (!pins.some(t => Number(t.inventory_item_id) === invId)) throw httpError(400, `Rework: ${inv.item_code} is not on this item's inventory.`);
+      }
       if (FINS_CODES.includes(inv.item_code) || !rework.isPieceUnit(inv.unit)) {
         throw httpError(400, `Rework: ${inv.item_code} is measured in ${inv.unit || 'a non-piece unit'} — only counted parts can be reworked.`);
       }

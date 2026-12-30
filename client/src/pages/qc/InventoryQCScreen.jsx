@@ -40,7 +40,8 @@ const fmtN = (n) => (n == null || n === '' ? '—'
 const PIECE_UNITS = new Set(['pcs', 'pc', 'nos', 'no', 'piece', 'pieces', 'set', 'sets', 'box', 'boxes']);
 const isPiece = (u) => PIECE_UNITS.has(String(u || '').trim().toLowerCase().replace(/\.$/, ''));
 const isFins = (i) => String(i?.category || '').trim().toLowerCase() === 'finns';
-const canRework = (i) => i.on_list && isPiece(i.unit) && !isFins(i);
+// The card's own terminal pins count as its list (owner, 30 Dec 2026).
+const canRework = (i) => (i.on_list || !!i.terminal) && isPiece(i.unit) && !isFins(i);
 // What this card still holds of an item that could go into the rework bin:
 // what it took (less what it gave back), plus rework-bin draws, less what it
 // already put back into the bin. The server checks the same.

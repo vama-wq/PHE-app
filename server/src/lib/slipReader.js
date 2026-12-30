@@ -50,11 +50,12 @@ const TOOL = {
             struck_out: { type: 'boolean', description: 'true when the whole row is crossed out' },
             issued_written: { type: 'string', description: 'the handwritten Issued cell exactly as written, e.g. "44+06", "11+11", "24 PCS", "Rework 18 pcs"; empty string when blank' },
             issued_total: { ...num, description: 'the total issued: add up the parts ("44+06" = 50, "2+3+2" = 7). null when blank, struck out or any digit is unclear' },
+            plus_qty: { ...num, description: 'the parts written after a "+" added up: "44+06" → 6, "2+3+2" → 5, "11+11" → 11; 0 when there is no +; null when unclear' },
             scrap_written: { type: 'string', description: 'the Scrap cell as written; empty string when blank' },
             scrap_total: num,
             unclear: { ...str, description: 'what is unclear in this row (an overwritten digit, a figure that could be read two ways); null when clear' },
           },
-          required: ['code', 'rework_row', 'printed_qty', 'printed_unit', 'struck_out', 'issued_written', 'issued_total', 'scrap_written', 'scrap_total', 'unclear'],
+          required: ['code', 'rework_row', 'printed_qty', 'printed_unit', 'struck_out', 'issued_written', 'issued_total', 'plus_qty', 'scrap_written', 'scrap_total', 'unclear'],
         },
       },
       extras: {
@@ -67,10 +68,11 @@ const TOOL = {
             text: { type: 'string', description: 'the line exactly as written, e.g. "Brazing ring 11mm - 44 Nos for pocket"' },
             item_code: { ...str, description: 'the code from OUR INVENTORY LIST that this part is; null when no item on the list clearly matches' },
             qty_total: { ...num, description: 'the total quantity written ("02+02" = 4); null when unclear' },
+            plus_qty: { ...num, description: 'the parts written after a "+" added up ("6 Nos + 6 Nos" → 6); 0 when there is no +; null when unclear' },
             unit_written: { ...str, description: 'the unit as written (Nos, pcs, gms, kg, mtr …); null when none is written' },
             unclear: str,
           },
-          required: ['text', 'item_code', 'qty_total', 'unit_written', 'unclear'],
+          required: ['text', 'item_code', 'qty_total', 'plus_qty', 'unit_written', 'unclear'],
         },
       },
       notes_written: {
@@ -91,6 +93,7 @@ The table columns are # / Code / Name / Gujarati / Hindi / Qty (printed, with it
 How to read it:
 - Read every printed row. Copy the printed code exactly.
 - The Issued cell is handwritten. Give it exactly as written and add up its parts: "44+06" = 50, "11+11" = 22, "2+3+2" = 7, "6 pcs +4+3" = 13, "44 PCS" = 44. A figure written over another: read the final figure and say so in unclear. If any digit cannot be read for certain, issued_total is null — never guess.
+- A "+" means pieces issued again on top of the first issue. Give plus_qty: every part after the first added up ("44+06" → 6, "2+3+2" → 5, "11+11" → 11), 0 when there is no +.
 - The same code can be printed twice: a normal row and a REWORK row (from the rework bin). Give both rows.
 - Parts written by hand under or beside the table ("BRAZING RING - 8mm - 88 NOS", "304 pocket Ø9.5 = 11 inch = 44 pcs", "Brazing rod = 02+02", "M4-Nut-BR = 11") go in extras, one per part, with the code from our inventory list below that the part is. Match by what the part is (material, size, length, thread, with/without head), not by a similar-looking word; when no item clearly matches, item_code is null.
 - "Brazing rod = 03" means 3 rods were given: qty_total 3, unit_written "rods" — a count of rods, never kilograms (owner, 30 Dec 2026). Give its item_code only when the line says which rod it is (RN alloy or silver); otherwise null.
@@ -206,6 +209,17 @@ const unitGroup = (u) => {
   return s;
 };
 
+// The amount written after a "+": the reader's figure, or worked out from the
+// text for a sheet read before it gave one ("44+06" → 6, "2+3+2" → 5).
+function plusOf(given, text) {
+  if (given != null && Number.isFinite(Number(given))) return Number(given);
+  const parts = String(text || '').split('+');
+  if (parts.length < 2) return 0;
+  const nums = parts.slice(1).map(p => (p.match(/\d+(?:\.\d+)?/) || [])[0]);
+  if (nums.every(n => n == null)) return 0;            // "12 Nos +" — a + with nothing after it
+  return nums.some(n => n == null) ? null : nums.reduce((a, n) => a + Number(n), 0);
+}
+
 function proposeFromSlip({ read, card, scope, figures, inventory }) {
   const invByCode = new Map(inventory.map(i => [normNo(i.item_code), i]));
   const groups = new Map();   // inventory_item_id (or 'x:<n>') → collected sheet rows
@@ -218,12 +232,12 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
     const inv = invByCode.get(normNo(l.code)) || null;
     add(inv ? inv.id : `p:${i}`, inv, { source: 'printed', code_read: l.code, text: l.issued_written || '',
       total: l.issued_total, printed: Number(l.printed_qty) || 0, rework: !!l.rework_row, unclear: l.unclear,
-      scrap: l.scrap_total, unit: l.printed_unit });
+      scrap: l.scrap_total, unit: l.printed_unit, plus: plusOf(l.plus_qty, l.issued_written) });
   });
   (read.extras || []).forEach((x, i) => {
     const inv = x.item_code ? invByCode.get(normNo(x.item_code)) || null : null;
     add(inv ? inv.id : `x:${i}`, inv, { source: 'handwritten', code_read: x.item_code, text: x.text || '',
-      total: x.qty_total, printed: 0, unclear: x.unclear, unit: x.unit_written });
+      total: x.qty_total, printed: 0, unclear: x.unclear, unit: x.unit_written, plus: plusOf(x.plus_qty, x.text) });
   });
 
   const held = scope.kind === 'family' && scope.open;
@@ -241,7 +255,7 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
       name: inv?.name || g.rows.map(r => r.text).join(' · '), unit,
       source: g.rows.some(r => r.source === 'printed') ? 'printed' : 'handwritten', written,
       sheet_total: null, sheet_unit: writtenUnit, app_has: null, basis: null, change: null, default_on: false,
-      locked: false, flags,
+      locked: false, rework: null, flags,
     };
     if (!inv) {
       const t = g.rows.map(r => r.total);
@@ -286,7 +300,12 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
     base.basis = held ? 'family_open' : scope.kind;
     base.app_has = round(net + bin, piece);
     base.basis_text = `${scope.kind === 'family' ? `taken by the ${scope.cards.length} cards of this sheet` : 'taken by this card'}${bin ? ` (incl. ${round(bin, piece)} from the rework bin)` : ''}`;
-    if (held) { lines.push(base); continue; }
+    const plusVals = g.rows.map(r => r.plus);
+    const plus = plusVals.every(p => p != null) ? plusVals.reduce((x, y) => x + Number(y), 0) : null;
+    if (held) {
+      if (plus > 0) flags.push(`Sheet shows +${plus} — QC: check whether these went to rework.`);
+      lines.push(base); continue;
+    }
     if (sheet != null && !flags.some(x => /not a whole number|enter it by hand|not changed from the sheet|Locked/.test(x))) {
       const diff = round(sheet - base.app_has, piece);
       if (Math.abs(diff) > 1e-6) {
@@ -298,6 +317,34 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
         if (diff < 0 && Math.abs(diff) > net + 1e-6 && scope.kind === 'family') flags.push('More than this card took — the give-back is for the whole sheet.');
         base.default_on = !big && !unread && !g.rows.some(r => r.unclear) && scope.kind !== 'other';
       }
+    }
+    // A "+" on the sheet (owner, 30 Dec 2026: "when you see + of an amount add it
+    // to the rework and flag qc to check"): pieces issued again because the first
+    // ones came off — suggested into the rework bin, and QC is asked to confirm.
+    // Only what the rework bin takes: whole pieces on this item's list; brazing
+    // rings and rods melt, so they never go in.
+    if (plus > 0 && !unread && !base.locked) {
+      const cant = cat === 'brazing eq' ? 'brazing parts are used up, so nothing goes to the rework bin'
+        : (!piece || f?.material || FINS.includes(cat)) ? `kept in ${unit}, so it cannot go to the rework bin`
+        : !f?.on_list ? "not on this item's list, so it cannot go to the rework bin" : null;
+      const already = Number(f?.reworked) || 0;
+      const want = Math.round(plus - already);
+      if (want <= 0) flags.push(`Sheet shows +${plus} — ${round(already, true)} already in the rework bin from ${scope.kind === 'family' ? 'these cards' : 'this card'}.`);
+      else if (cant) flags.push(`Sheet shows +${plus} — ${cant}. QC: check what happened to them.`);
+      else {
+        const ch = base.change ? (base.change.kind === 'give_back' ? -base.change.qty : base.change.qty) : 0;
+        const left = (Number(f.this_net) || 0) + (Number(f.this_bin) || 0) - (Number(f.this_reworked) || 0) + ch;
+        const rw = Math.max(0, Math.min(want, Math.floor(left + 1e-9)));
+        if (rw > 0) {
+          base.rework = { qty: rw, default_on: scope.kind !== 'other' && (!base.change || base.default_on) };
+          flags.push(`Sheet shows +${plus}: ${rw} into the rework bin — QC: check they really went to rework (untick if they broke or were scrapped).`);
+          if (rw < want) flags.push(`Only ${rw} can go in from this card (what it used).`);
+        } else {
+          flags.push(`Sheet shows +${plus} — this card has none left to put in the rework bin. QC: check.`);
+        }
+      }
+    } else if (plus == null && g.rows.some(r => String(r.text || '').includes('+'))) {
+      flags.push('A "+" on the sheet could not be read — QC: check whether pieces went to rework.');
     }
     lines.push(base);
   }

@@ -37,9 +37,10 @@ async function shrinkPhoto(file) {
 
 const KIND_LABEL = { take: 'Take more', give_back: 'Give back', scrap: 'Scrap' };
 // The sheet and the app agree (a note may still sit beside it, e.g. an unclear match).
-const isMatch = (l) => !!l.inventory_item_id && l.sheet_total != null && !l.change
+const agrees = (l) => !!l.inventory_item_id && l.sheet_total != null && !l.change
   && (!l.sheet_unit || l.sheet_unit.toLowerCase().startsWith(String(l.unit || '').toLowerCase().slice(0, 2)))
   && Math.abs(Number(l.sheet_total) - Number(l.app_has)) < 1e-6;
+const isMatch = (l) => agrees(l) && !l.rework;
 
 export default function InventorySheetStep({ cardId, card, sheet, adding, onDone, onCancel }) {
   // sheet: the view's latest sheet. 'read' = waiting for approval → review.
@@ -172,6 +173,9 @@ function SheetReview({ cardId, card, sheet, review, onApproved, onRetake }) {
     on: !!l.default_on,
     kind: l.change?.kind || 'take',
     qty: l.change ? String(l.change.qty) : '',
+    // a "+" on the sheet → the rework bin, for QC to confirm (owner, 30 Dec 2026)
+    rwOn: !!l.rework?.default_on,
+    rwQty: l.rework ? String(l.rework.qty) : '',
   }])));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -180,17 +184,29 @@ function SheetReview({ cardId, card, sheet, review, onApproved, onRetake }) {
   const scope = review.scope || {};
   const others = (scope.cards || []).filter(c => c.id !== card.id);
   const chosen = useMemo(() => lines.filter(l => l.inventory_item_id && rows[l.key]?.on), [lines, rows]);
+  const reworkChosen = useMemo(() => lines.filter(l => l.inventory_item_id && l.rework && rows[l.key]?.rwOn), [lines, rows]);
+  const total = chosen.length + reworkChosen.length;
 
   const approve = async () => {
     setError('');
     const changes = [];
-    for (const l of chosen) {
+    const where = scope.kind === 'family' ? ` — sheet of ${scope.target} (${scope.sheet_qty} pcs)` : '';
+    // line by line, the take before its rework, so the rework is counted on what the card used
+    for (const l of lines) {
       const r = rows[l.key];
-      const q = parseFloat(r.qty);
-      if (!(q > 0)) return setError(`${l.item_code}: enter a quantity above 0, or untick it.`);
-      const where = scope.kind === 'family' ? ` — sheet of ${scope.target} (${scope.sheet_qty} pcs)` : '';
-      changes.push({ inventory_item_id: l.inventory_item_id, kind: r.kind, qty: q,
-        note: `issued "${l.written}"${l.sheet_total != null ? ` = ${fmtN(l.sheet_total)}` : ''}, app had ${fmtN(l.app_has)}${where}` });
+      if (!l.inventory_item_id || !r) continue;
+      if (r.on) {
+        const q = parseFloat(r.qty);
+        if (!(q > 0)) return setError(`${l.item_code}: enter a quantity above 0, or untick it.`);
+        changes.push({ inventory_item_id: l.inventory_item_id, kind: r.kind, qty: q,
+          note: `issued "${l.written}"${l.sheet_total != null ? ` = ${fmtN(l.sheet_total)}` : ''}, app had ${fmtN(l.app_has)}${where}` });
+      }
+      if (l.rework && r.rwOn) {
+        const q = parseFloat(r.rwQty);
+        if (!(q > 0) || !Number.isInteger(q)) return setError(`${l.item_code}: the rework bin takes whole pieces — enter a number, or untick it.`);
+        changes.push({ inventory_item_id: l.inventory_item_id, kind: 'rework', qty: q,
+          note: `issued "${l.written}" — the + went to rework${where}` });
+      }
     }
     setSaving(true);
     try {
@@ -281,7 +297,7 @@ function SheetReview({ cardId, card, sheet, review, onApproved, onRetake }) {
           <tbody className="divide-y divide-gray-100">
             {lines.map(l => {
               const r = rows[l.key] || {};
-              const matches = isMatch(l);
+              const matches = agrees(l);   // the rework box can still sit under it
               return (
                 <tr key={l.key} className={`align-top ${r.on ? 'bg-indigo-50/40' : ''}`}>
                   <td className="px-2 py-2">
@@ -316,6 +332,15 @@ function SheetReview({ cardId, card, sheet, review, onApproved, onRetake }) {
                         <span className="text-xs text-gray-400">{l.unit}</span>
                       </div>
                     ) : null}
+                    {l.rework && (
+                      <label className="mt-1.5 flex items-center gap-1.5 flex-wrap text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-md px-2 py-1 w-fit">
+                        <input type="checkbox" checked={!!r.rwOn} onChange={e => set(l.key, { rwOn: e.target.checked })} />
+                        Put in the rework bin
+                        <input className="input py-0.5 text-xs w-16" inputMode="numeric" value={r.rwQty}
+                          onChange={e => set(l.key, { rwQty: e.target.value, rwOn: e.target.value !== '' })} />
+                        <span className="text-sky-600">{l.unit}</span>
+                      </label>
+                    )}
                     {l.flags.length > 0 && (
                       <ul className="mt-1 space-y-0.5">
                         {l.flags.map((f, i) => <li key={i} className="text-[11px] text-amber-700">{f}</li>)}
@@ -339,12 +364,12 @@ function SheetReview({ cardId, card, sheet, review, onApproved, onRetake }) {
       {error && <div className="p-2 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">{error}</div>}
 
       <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-        <div className="text-xs text-gray-500">{matchCount} line{matchCount === 1 ? '' : 's'} match the app · {chosen.length} change{chosen.length === 1 ? '' : 's'} ticked</div>
+        <div className="text-xs text-gray-500">{matchCount} line{matchCount === 1 ? '' : 's'} match the app · {total} change{total === 1 ? '' : 's'} ticked{reworkChosen.length ? ` (${reworkChosen.length} into the rework bin)` : ''}</div>
         <div className="flex gap-2 flex-wrap">
           <button className="btn-secondary" onClick={onRetake} disabled={saving}><RotateCcw size={14} /> Take the photo again</button>
           <button className="btn-primary bg-indigo-600 hover:bg-indigo-700 border-indigo-600" onClick={approve} disabled={saving}>
             {saving ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle size={15} />}
-            {chosen.length ? `Approve ${chosen.length} change${chosen.length === 1 ? '' : 's'} and continue` : 'Nothing to change — continue'}
+            {total ? `Approve ${total} change${total === 1 ? '' : 's'} and continue` : 'Nothing to change — continue'}
           </button>
         </div>
       </div>
