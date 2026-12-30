@@ -93,6 +93,7 @@ How to read it:
 - The Issued cell is handwritten. Give it exactly as written and add up its parts: "44+06" = 50, "11+11" = 22, "2+3+2" = 7, "6 pcs +4+3" = 13, "44 PCS" = 44. A figure written over another: read the final figure and say so in unclear. If any digit cannot be read for certain, issued_total is null — never guess.
 - The same code can be printed twice: a normal row and a REWORK row (from the rework bin). Give both rows.
 - Parts written by hand under or beside the table ("BRAZING RING - 8mm - 88 NOS", "304 pocket Ø9.5 = 11 inch = 44 pcs", "Brazing rod = 02+02", "M4-Nut-BR = 11") go in extras, one per part, with the code from our inventory list below that the part is. Match by what the part is (material, size, length, thread, with/without head), not by a similar-looking word; when no item clearly matches, item_code is null.
+- "Brazing rod = 03" means 3 rods were given: qty_total 3, unit_written "rods" — a count of rods, never kilograms (owner, 30 Dec 2026). Give its item_code only when the line says which rod it is (RN alloy or silver); otherwise null.
 - "weight = …" at the bottom is the weight of the finished heater, NOT a part — leave it out completely.
 - Names, signatures and dates ("Sita didi 23/11/26", "Sheela 07/12/26"), braces linking rows, and the Design / Store / Overlooker footer are not parts — leave them out.
 - Handwritten reasons ("HV fail", "break at bending", "Rework", "extra for remade coil") go in notes_written.
@@ -196,7 +197,7 @@ const UNIT_WORD = /(?:^|[^a-z])(pcs|pc|nos|kgs?|gms?|grams?|mtrs?|meters?|metres
 const unitGroup = (u) => {
   const s = String(u || '').trim().toLowerCase().replace(/\.$/, '');
   if (!s) return null;
-  if (isPieceUnit(s) || ['nos', 'no', 'pcs', 'pc', 'piece', 'pieces'].includes(s)) return 'pcs';
+  if (isPieceUnit(s) || ['nos', 'no', 'pcs', 'pc', 'piece', 'pieces', 'rod', 'rods'].includes(s)) return 'pcs';
   if (['kg', 'kgs', 'kilo', 'kilos'].includes(s)) return 'kg';
   if (['g', 'gm', 'gms', 'gram', 'grams'].includes(s)) return 'g';
   if (['m', 'mtr', 'mtrs', 'meter', 'meters', 'metre', 'metres'].includes(s)) return 'm';
@@ -243,6 +244,8 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
       locked: false, flags,
     };
     if (!inv) {
+      const t = g.rows.map(r => r.total);
+      if (t.every(x => x != null && Number.isFinite(Number(x)))) base.sheet_total = t.reduce((x, y) => x + Number(y), 0);
       flags.push(g.rows[0].source === 'handwritten'
         ? 'Not matched to an inventory item — add it with "Add item used" if it was used.'
         : `Code ${g.rows[0].code_read} is not in inventory.`);
