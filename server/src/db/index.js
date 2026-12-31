@@ -2736,6 +2736,116 @@ async function initDB(retries = 20, delayMs = 10000) {
     )`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_iqc_sheets_card ON inventory_qc_sheets(job_card_id, created_at DESC)`);
 
+    // Electronic Delivery Challans (owner, 31 Dec 2026): goods sent without a
+    // tax invoice — at dispatch, or for anything else (purchase, job work,
+    // returns). Numbered EDC-PHE-NN/26-27 per financial year; never deleted,
+    // only cancelled, so the numbers never skip. lib/challans.js.
+    await pool.query(`CREATE TABLE IF NOT EXISTS delivery_challans (
+      id SERIAL PRIMARY KEY,
+      challan_no TEXT NOT NULL UNIQUE,
+      fy TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      challan_date DATE NOT NULL,
+      status TEXT NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','cancelled')),
+      kind TEXT NOT NULL CHECK (kind IN ('dispatch','standalone')),
+      job_card_id INTEGER REFERENCES job_cards(id) ON DELETE SET NULL,
+      order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+      query_id INTEGER REFERENCES customer_queries(id) ON DELETE SET NULL,
+      customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+      supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+      po_id INTEGER REFERENCES purchase_orders(id) ON DELETE SET NULL,
+      card_status_at_issue TEXT,
+      consignee_name TEXT NOT NULL,
+      consignee_address TEXT,
+      consignee_gstin TEXT,
+      place_of_supply TEXT,
+      transporter TEXT,
+      lr_no TEXT,
+      vehicle_no TEXT,
+      eway_bill_no TEXT,
+      packages TEXT,
+      reason TEXT NOT NULL CHECK (reason IN ('job_work','return_replacement','not_for_sale','others')),
+      reason_other TEXT,
+      details TEXT,
+      lines JSONB NOT NULL,
+      total_value NUMERIC(14,2) NOT NULL DEFAULT 0,
+      needs_owner_ok BOOLEAN NOT NULL DEFAULT FALSE,
+      owner_ok_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      owner_ok_at TIMESTAMPTZ,
+      cancel_reason TEXT,
+      cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      cancelled_at TIMESTAMPTZ,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (fy, seq)
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_challans_card ON delivery_challans(job_card_id) WHERE job_card_id IS NOT NULL`);
+    // Which purchase order a purchase challan is for, and where the card stood
+    // when its challan was made (goods can leave before QC is done in the app).
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS po_id INTEGER REFERENCES purchase_orders(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS card_status_at_issue TEXT`);
+    // Images the app prints that are not kept in the code — the authorised
+    // signatory's stamp on the delivery challan (owner, 31 Dec 2026).
+    await pool.query(`CREATE TABLE IF NOT EXISTS app_assets (
+      key TEXT PRIMARY KEY,
+      mime TEXT NOT NULL,
+      data BYTEA NOT NULL,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    // ── Plating challans (owner, 31 Dec 2026) ────────────────────────────────
+    // Goods going to a plater leave on a returnable delivery challan, made when
+    // production ticks "In Plating" (or by accounts from Delivery Challans);
+    // the porter's money goes into the Account Statement from that challan, and
+    // the return trip is entered at "Plating Completed". The plater list moves
+    // into the database so each plater's address and GSTIN print on the challan.
+    await pool.query(`CREATE TABLE IF NOT EXISTS plating_vendors (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      address TEXT,
+      gstin TEXT,
+      place_of_supply TEXT,
+      phone TEXT,
+      one_way BOOLEAN NOT NULL DEFAULT FALSE,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    // The six platers of the old fixed list ("Palsto Coat" was a misspelling of
+    // Plasto Coat). Peena Traders keeps Teflon goods for good (one way) and its
+    // address is already on the supplier list. Seeded once — ON CONFLICT keeps
+    // whatever the owner or accounts change later.
+    await pool.query(`INSERT INTO plating_vendors (name, one_way) VALUES
+      ('A S Plating', FALSE), ('Aesha Plating', FALSE), ('Accurate Plater', FALSE),
+      ('Akshar Enterprise', FALSE), ('Plasto Coat', FALSE), ('Peena Traders', TRUE)
+      ON CONFLICT (name) DO NOTHING`);
+    await pool.query(`UPDATE plating_vendors v SET address = s.address, gstin = s.gst_no, phone = COALESCE(v.phone, s.phone)
+      FROM suppliers s WHERE v.name = 'Peena Traders' AND s.name = 'Peena Traders' AND v.address IS NULL AND v.gstin IS NULL`);
+    await pool.query(`UPDATE production_checklist SET worker_name = 'Plasto Coat' WHERE stage_no = 16 AND worker_name = 'Palsto Coat'`);
+    await pool.query(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'delivery_challans_kind_check'
+                  AND pg_get_constraintdef(oid) NOT LIKE '%plating%') THEN
+        ALTER TABLE delivery_challans DROP CONSTRAINT delivery_challans_kind_check;
+        ALTER TABLE delivery_challans ADD CONSTRAINT delivery_challans_kind_check CHECK (kind IN ('dispatch','standalone','plating'));
+      END IF;
+    END $$`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS returnable BOOLEAN NOT NULL DEFAULT FALSE`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS returned_on DATE`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS plating_vendor_id INTEGER REFERENCES plating_vendors(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE plating_trips ADD COLUMN IF NOT EXISTS challan_id INTEGER REFERENCES delivery_challans(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE plating_trips ADD COLUMN IF NOT EXISTS vehicle_no TEXT`);
+    // 'challan' = entered with the plating challan flow (stage 16/17 or Delivery
+    // Challans) — undone there, never by deleting the Account Statement line.
+    await pool.query(`ALTER TABLE plating_trips ADD COLUMN IF NOT EXISTS made_from TEXT`);
+    await pool.query(`ALTER TABLE plating_trip_items ADD COLUMN IF NOT EXISTS qty NUMERIC`);
+    // Which challan a card went out / came back on, and cards with no order item can travel too.
+    await pool.query(`ALTER TABLE plating_trip_items ADD COLUMN IF NOT EXISTS challan_id INTEGER REFERENCES delivery_challans(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE plating_trip_items ALTER COLUMN order_item_id DROP NOT NULL`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_plating_trips_challan ON plating_trips(challan_id) WHERE challan_id IS NOT NULL`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_plating_trip_items_card ON plating_trip_items(job_card_id) WHERE job_card_id IS NOT NULL`);
+
       // Seed default users only on first run (empty table)
       const { rows } = await pool.query('SELECT COUNT(*) AS c FROM users');
       if (parseInt(rows[0].c, 10) === 0) {

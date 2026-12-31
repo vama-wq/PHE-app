@@ -6,6 +6,7 @@ const { createNotification } = require('./notifications');
 const { settleItemInventory, resolveJobCardItemId } = require('../lib/inventoryDeduction');
 const { isHeldCard } = require('../lib/countedStock');
 const { syncOrderStatus } = require('./jobCards');
+const { missingForDispatch } = require('../lib/challans');
 
 router.get('/job-card/:jobCardId', authenticate, async (req, res) => {
   const docs = await getDB().all(
@@ -70,6 +71,32 @@ router.put('/doc/:id', authenticate, authorize('accounts', 'owner'), ...uploadDi
   res.json({ message: 'Document updated' });
 });
 
+// A repaired return being re-dispatched: the repair query open on the card or
+// on the card it was split from (its own first — see mark-dispatched).
+async function repairQueryFor(db, jc) {
+  return db.get(
+    `SELECT id, query_no, job_card_id, created_at FROM customer_queries
+     WHERE job_card_id = ANY($1) AND status='product_return' AND return_type='repair'
+       AND return_status NOT IN ('repaired_dispatched','debit_note_issued')
+     ORDER BY (job_card_id = $2) DESC, id DESC LIMIT 1`,
+    [[Number(jc.id), jc.parent_job_card_id].filter(Boolean), Number(jc.id)]
+  );
+}
+// Why a card needs no invoice at dispatch — a repaired return or a
+// replacement, already invoiced on the first dispatch — or null.
+async function invoiceExemptReason(db, jc) {
+  if (await repairQueryFor(db, jc)) return 'repaired return';
+  if (jc.replacement_query_id) return 'replacement';
+  const o = await db.get('SELECT replacement_query_id FROM orders WHERE id=$1', [jc.order_id]);
+  return o?.replacement_query_id ? 'replacement order' : null;
+}
+// The card's issued delivery challan, if any (null until the table exists).
+async function latestChallan(db, jobCardId) {
+  try {
+    return await db.get(`SELECT * FROM delivery_challans WHERE job_card_id=$1 AND status='issued' ORDER BY id DESC LIMIT 1`, [jobCardId]);
+  } catch (e) { return null; }
+}
+
 router.put('/:jobCardId/mark-dispatched', authenticate, authorize('accounts', 'owner'), async (req, res) => {
   const { dispatch_date, shipping_carrier, tracking_number } = req.body;
   const db = getDB();
@@ -124,13 +151,7 @@ router.put('/:jobCardId/mark-dispatched', authenticate, authorize('accounts', 'o
   // card that came back) carries its own query, and its parent may be under
   // another one at the same time — re-dispatching the -Q card must close ITS
   // query, not the parent's.
-  const repairQuery = await db.get(
-    `SELECT id, query_no, job_card_id, created_at FROM customer_queries
-     WHERE job_card_id = ANY($1) AND status='product_return' AND return_type='repair'
-       AND return_status NOT IN ('repaired_dispatched','debit_note_issued')
-     ORDER BY (job_card_id = $2) DESC, id DESC LIMIT 1`,
-    [[Number(req.params.jobCardId), jc.parent_job_card_id].filter(Boolean), Number(req.params.jobCardId)]
-  );
+  const repairQuery = await repairQueryFor(db, jc);
   const isRepairDispatch = !!repairQuery;
 
   // Require an invoice before dispatching — except for repaired returns and
@@ -141,8 +162,16 @@ router.put('/:jobCardId/mark-dispatched', authenticate, authorize('accounts', 'o
   );
   // A replacement order's cards (owner, 8 Oct 2026) need no invoice either.
   const rplOrder = await db.get('SELECT replacement_query_id FROM orders WHERE id=$1', [jc.order_id]);
-  if (!invoiceDoc && !isRepairDispatch && !jc.replacement_query_id && !rplOrder?.replacement_query_id) {
-    return res.status(400).json({ error: 'An invoice document is required before dispatching. Please upload an invoice first.' });
+  // An Electronic Delivery Challan made for this card (owner, 31 Dec 2026)
+  // stands in for the invoice — once it has everything the goods need to
+  // leave on it (the owner's OK for a normal order, the e-way bill above ₹50,000).
+  const challan = await latestChallan(db, jc.id);
+  if (challan) {
+    const missing = missingForDispatch(challan);
+    if (missing.length) return res.status(400).json({ error: `Delivery challan ${challan.challan_no}: ${missing.join('; ')}.` });
+  }
+  if (!invoiceDoc && !challan && !isRepairDispatch && !jc.replacement_query_id && !rplOrder?.replacement_query_id) {
+    return res.status(400).json({ error: 'An invoice document is required before dispatching — upload the invoice, or make a delivery challan if no invoice is to be raised.' });
   }
 
   // Save shipping details on the invoice document (if one exists)
@@ -201,7 +230,8 @@ router.put('/:jobCardId/mark-dispatched', authenticate, authorize('accounts', 'o
   } catch (e) { console.error('[dispatch] settle inventory failed:', e.message); }
 
   await logActivity(jc.order_id, jc.id, 'dispatched',
-    `Order dispatched via ${shipping_carrier || 'carrier'} — Tracking: ${tracking_number || 'N/A'}`, req.user.id);
+    `Order dispatched via ${shipping_carrier || 'carrier'} — Tracking: ${tracking_number || 'N/A'}`
+      + (challan && !invoiceDoc ? ` — on delivery challan ${challan.challan_no}, no invoice` : ''), req.user.id);
 
   res.json({ message: 'Marked as dispatched' });
 });
@@ -250,3 +280,6 @@ router.delete('/:id', authenticate, authorize('accounts', 'owner'), async (req, 
 });
 
 module.exports = router;
+module.exports.repairQueryFor = repairQueryFor;
+module.exports.invoiceExemptReason = invoiceExemptReason;
+module.exports.latestChallan = latestChallan;
