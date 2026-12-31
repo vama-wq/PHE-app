@@ -174,18 +174,28 @@ async function loadItem(db, itemId) {
     WHERE order_id=$1 AND order_item_id IS NULL AND LOWER(TRIM(drawing_no)) = LOWER(TRIM($2))`, [item.order_id, item.drawing_number || '']);
   // Same normalised number and the same tube Ø on any other item (owner, 14 Nov 2026).
   const key = R.normaliseDwgNo(item.drawing_number);
-  const sameNo = (await db.all(`SELECT oi.id, oi.drawing_number, o.order_code,
-      EXISTS (SELECT 1 FROM order_drawings d WHERE d.item_id = oi.id AND d.file_path IS NOT NULL) AS filed
+  const sameNo = (await db.all(`SELECT oi.id, oi.drawing_number, o.order_code, d.id AS last_dwg, d.agent_spec IS NOT NULL AS app,
+      d.id IS NOT NULL AS filed
     FROM order_items oi JOIN orders o ON o.id = oi.order_id
+    LEFT JOIN LATERAL (SELECT d.id, d.agent_spec FROM order_drawings d WHERE d.item_id = oi.id AND d.file_path IS NOT NULL
+      ORDER BY d.id DESC LIMIT 1) d ON TRUE
     WHERE oi.id <> $1 AND oi.tube_diameter = $2`, [itemId, item.tube_diameter]))
-    .filter(r => key && R.normaliseDwgNo(r.drawing_number) === key);
+    .filter(r => key && R.normaliseDwgNo(r.drawing_number) === key)
+    .sort((x, y) => (Number(y.last_dwg) || 0) - (Number(x.last_dwg) || 0));   // the latest drawing first
+  // The latest sheet the app drew and she approved for this number and Ø: its
+  // answers start this one (owner, 31 Dec 2026 — a reused app drawing is drawn
+  // again for the new order, "make sure the new orders details are there").
+  const earlierSheet = sameNo.length ? await db.get(`SELECT d.id, d.item_id, d.agent_spec->'answers' AS answers, o.order_code, oi.drawing_number
+    FROM order_drawings d JOIN order_items oi ON oi.id = d.item_id JOIN orders o ON o.id = oi.order_id
+    WHERE d.item_id = ANY($1) AND d.agent_spec IS NOT NULL AND d.drawing_status = 'approved'
+    ORDER BY d.id DESC LIMIT 1`, [sameNo.map(r => r.id)]) : null;
   // The cold zone an earlier app-made card of the same number and Ø was given.
   const sameNoCards = sameNo.length ? await db.all(`SELECT jc.id, jc.job_card_no,
       jc.generated_spec->'computed'->>'coldZoneBigIn' AS cz, jc.generated_spec->'computed'->>'coldZoneSmallIn' AS cz_small
     FROM job_cards jc WHERE jc.order_item_id = ANY($1) AND jc.generated_spec IS NOT NULL ORDER BY jc.created_at DESC`, [sameNo.map(r => r.id)]) : [];
   return {
-    item, order, lines, drawings, cards, legacyCards, sameNoCards, key,
-    sameFiled: sameNo.filter(r => r.filed).map(r => ({ itemId: r.id, order: r.order_code, dwg: r.drawing_number })),
+    item, order, lines, drawings, cards, legacyCards, sameNoCards, key, earlierSheet,
+    sameFiled: sameNo.filter(r => r.filed).map(r => ({ itemId: r.id, order: r.order_code, dwg: r.drawing_number, app: !!r.app })),
     orderLevelSame: orderLevel.filter(d => sameOrderLevel(d, key)),
   };
 }
@@ -221,7 +231,10 @@ function verdict(st) {
   if (st.cards.length) reasons.push(`the item already has job card${st.cards.length > 1 ? 's' : ''} ${st.cards.map(c => c.job_card_no).join(', ')}`);
   if (st.legacyCards.length) reasons.push(`the order has job card ${st.legacyCards[0].job_card_no} with this drawing number`);
   if (st.orderLevelSame.length) reasons.push(`the order has a drawing "${st.orderLevelSame[0].original_name || st.orderLevelSame[0].file_name}" for this number`);
-  if (st.sameFiled.length && !fg) reasons.push(`${st.sameFiled[0].order} item ${st.sameFiled[0].itemId} (${st.sameFiled[0].dwg}) has a drawing with the same number and tube size — use Reuse`);
+  // The latest drawing of this number and Ø is one the app drew: it draws it
+  // again for this order, with this order's code, client, quantity and parts
+  // (owner, 31 Dec 2026). An uploaded drawing is still reused.
+  if (st.sameFiled.length && !fg && !st.sameFiled[0].app) reasons.push(`${st.sameFiled[0].order} item ${st.sameFiled[0].itemId} (${st.sameFiled[0].dwg}) has a drawing with the same number and tube size — use Reuse`);
   return { due: !scope && !reasons.length, scope, reasons, label, fg };
 }
 
@@ -321,11 +334,12 @@ async function findDue(db, { orderId = null } = {}) {
   for (const l of lineRows) { if (!linesOf.has(l.order_item_id)) linesOf.set(l.order_item_id, []); linesOf.get(l.order_item_id).push(l); }
   // Every filed drawing by normalised number + Ø, and the order-level ones on these orders.
   const filed = new Map();
-  for (const r of await db.all(`SELECT oi.id, oi.drawing_number, oi.tube_diameter, o.order_code
+  // The latest one first (as loadItem): an app sheet there is drawn again here.
+  for (const r of await db.all(`SELECT oi.id, oi.drawing_number, oi.tube_diameter, o.order_code, d.agent_spec IS NOT NULL AS app
       FROM order_drawings d JOIN order_items oi ON oi.id = d.item_id JOIN orders o ON o.id = oi.order_id
-      WHERE d.file_path IS NOT NULL ORDER BY d.id`)) {
+      WHERE d.file_path IS NOT NULL ORDER BY d.id DESC`)) {
     const k = `${R.normaliseDwgNo(r.drawing_number)}|${Number(r.tube_diameter)}`;
-    if (!filed.has(k)) filed.set(k, { itemId: r.id, order: r.order_code, dwg: r.drawing_number });
+    if (!filed.has(k)) filed.set(k, { itemId: r.id, order: r.order_code, dwg: r.drawing_number, app: !!r.app });
   }
   const orderLevel = await db.all('SELECT order_id, original_name, file_name FROM order_drawings WHERE item_id IS NULL AND order_id = ANY($1)',
     [[...new Set(rows.map(r => r.order_id))]]);
@@ -347,7 +361,8 @@ async function findDue(db, { orderId = null } = {}) {
     const lb = listBlocks(st);
     if (lb.length) { skipped.push({ ...base, reason: lb[0] }); continue; }
     due.push({ ...base, uIn: v.label.uIn, dia: Number(r.tube_diameter), wattage: Number(r.wattage), voltage: Number(r.voltage),
-      tube: r.tube_material, remark: String(r.remark || '').trim(), orderDate: r.order_date_text, orderType: r.order_type, fg: !!v.fg });
+      tube: r.tube_material, remark: String(r.remark || '').trim(), orderDate: r.order_date_text, orderType: r.order_type, fg: !!v.fg,
+      asSheetOf: st.sameFiled[0]?.app ? st.sameFiled[0].order : null });
   }
   return { due, skipped, counts: { due: due.length, skipped: skipped.length } };
 }
@@ -444,6 +459,14 @@ async function propose(db, itemId, rawAnswers = {}, { today = todayIst(), approv
   const fg = order.order_type === 'finished_goods';
   p.fg = fg;
   if (fg) p.fgChecks = { ...FG_CHECKS };
+  // The earlier app sheet of this number and Ø: the page starts from its
+  // answers (not its dispatch date, note or acknowledgements — those are that order's).
+  if (st.earlierSheet?.answers) {
+    const carried = cleanAnswers(st.earlierSheet.answers);
+    for (const k of ['dispatch_date', 'note']) delete carried[k];
+    for (const k of Object.keys(carried)) if (k.startsWith('ack:')) delete carried[k];
+    p.earlier = { order: st.earlierSheet.order_code, itemId: st.earlierSheet.item_id, drawingNumber: st.earlierSheet.drawing_number, answers: carried };
+  }
   p.snapshot = R.itemSnapshot({ order: { ...order, dispatch_date: order.dispatch_date_text }, item, lines,
     drawingCount: st.drawings.length, cardCount: st.cards.length, legacyCardCount: st.legacyCards.length });
   const finish = (status, line) => {

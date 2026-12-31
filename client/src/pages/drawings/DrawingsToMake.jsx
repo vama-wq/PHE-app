@@ -154,6 +154,7 @@ function Queue({ onOpen }) {
                   <td className="px-4 py-2.5 font-medium text-brand-700">
                     {d.dwg}
                     {d.fg && <span className="ml-2 align-middle text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">Finished Goods</span>}
+                    {d.asSheetOf && <div className="text-xs font-normal text-gray-500">drawn again from {d.asSheetOf}'s sheet, for this order</div>}
                   </td>
                   <td className="px-4 py-2.5 text-right">{d.qty}</td>
                   <td className="px-4 py-2.5 text-gray-600">{d.wattage} W · {d.voltage} V · Ø{d.dia}</td>
@@ -260,7 +261,13 @@ function ItemSheet({ itemId, onBack }) {
   useEffect(() => {
     setP(null); setAnswers({}); setDone(null); setFittingOkFor(null); setSavedUnknown(false); setError('');
     api.get(`/drawing-agent/items/${itemId}`)
-      .then(r => setP(r.data))
+      .then(r => {
+        setP(r.data);
+        // An earlier app sheet of this number and Ø: start from its answers
+        // (owner, 31 Dec 2026), and re-work the sheet with them.
+        const carried = r.data?.earlier?.answers;
+        if (carried && Object.keys(carried).length) { setAnswers(carried); setDirty(true); preview(carried); }
+      })
       .catch(e => setError(e.response?.data?.error || 'Could not open this item'));
     return () => clearTimeout(timer.current);
   }, [itemId]);
@@ -395,6 +402,11 @@ function ItemSheet({ itemId, onBack }) {
             {/* The questions */}
             <div className="lg:col-span-3 card p-4">
               <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide mb-3">The answers — change any that are wrong</h2>
+              {p.earlier && (
+                <p className="mb-3 text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-md px-3 py-2">
+                  Answers filled in from the sheet you approved on {p.earlier.order} ({p.earlier.drawingNumber}). The sheet itself is this order's — {p.order.orderCode}, {p.order.customerCode || 'its client'}, {p.order.qty} Nos and this order's parts. Check the answers before approving.
+                </p>
+              )}
               {acks.length > 0 && (
                 <div className="grid grid-cols-2 gap-3 mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200">
                   {acks.map(q => <Field key={q.key} q={q} value={valueOf(q)} onChange={v => setAnswer(q.key, v)} onReset={() => resetAnswer(q.key)} />)}

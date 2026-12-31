@@ -422,7 +422,9 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
                 </select>
                 {copyFromItemId && (
                   <p className="text-xs text-brand-600 mt-1.5">
-                    {prevItems.find(p => String(p.id) === String(copyFromItemId))?.has_drawing
+                    {prevItems.find(p => String(p.id) === String(copyFromItemId))?.app_sheet
+                      ? 'Details pre-filled. Its drawing was made in the app, so the app draws it again for this order on Drawings to make — with this order\'s code, client, quantity and parts — once design confirms the inventory.'
+                      : prevItems.find(p => String(p.id) === String(copyFromItemId))?.has_drawing
                       ? 'Details pre-filled. Its reference drawing will be copied in for re-approval.'
                       : 'Details pre-filled. This item had no drawing on file.'}
                     {' '}The product code and drawing number are fixed to the previous item

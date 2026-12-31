@@ -210,6 +210,8 @@ router.get('/customer/:customerId/previous-items', authenticate, async (req, res
             oi.product_code, oi.drawing_number, oi.tube_material, oi.tube_diameter,
             oi.wattage, oi.voltage, oi.plating_instructions, oi.quantity, oi.remark, oi.fittings,
             EXISTS (SELECT 1 FROM order_drawings od WHERE od.item_id = oi.id) AS has_drawing,
+            (SELECT od.agent_spec IS NOT NULL FROM order_drawings od WHERE od.item_id = oi.id AND od.file_path IS NOT NULL
+              ORDER BY od.id DESC LIMIT 1) AS app_sheet,
             (SELECT COUNT(*) FROM order_item_images im WHERE im.item_id = oi.id) AS image_count
      FROM order_items oi
      JOIN orders o ON o.id = oi.order_id
@@ -626,6 +628,7 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
   // independent). The copied drawing comes in as 'pending_review' so the owner
   // re-approves it; the job card is NOT copied — it's created fresh later.
   let drawingCopied = false;
+  let redrawn = false;   // an app sheet: drawn again for this order, not copied
   if (copy_from_item_id) {
     // Reuse (part 1): carry over the source item's inventory selection, RE-SIZED
     // to this item's quantity. A stored qty is the total for the source item's
@@ -715,7 +718,21 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
       `SELECT * FROM order_drawings WHERE item_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1`,
       [copy_from_item_id]
     );
-    if (src && src.file_path) {
+    // A sheet the app drew is not copied: the app draws it again for this order
+    // on Drawings to make, with this order's code, client, quantity and parts,
+    // from the earlier sheet's answers (owner, 31 Dec 2026: "when we reusing the
+    // app made drawing make sure the new orders details are there too"). Only
+    // when the app can draw this item; otherwise the copy goes in as before.
+    let redraw = false;
+    if (src?.file_path && src.agent_spec) {
+      try {
+        const agent = require('../lib/drawings/agent');
+        const st = await agent.loadItem(db, itemId);
+        redraw = !!st && agent.verdict(st).due;
+        redrawn = redraw;
+      } catch (e) { console.error('[orders] reuse redraw check failed, copying the drawing:', e.message); }
+    }
+    if (src && src.file_path && !redraw) {
       // Always create the drawing record so it comes in for approval. Try to
       // duplicate the file in storage; if that fails, fall back to referencing
       // the source file so the copy never silently drops the drawing.
@@ -761,7 +778,7 @@ router.post('/:id/items', authenticate, authorize('admin', 'owner'), async (req,
     }
   }
 
-  res.status(201).json({ id: itemId, drawingCopied });
+  res.status(201).json({ id: itemId, drawingCopied, drawingRedrawn: !!redrawn });
 });
 
 router.put('/:id/items/:itemId', authenticate, authorize('admin', 'owner'), async (req, res) => {
