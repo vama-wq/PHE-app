@@ -34,10 +34,6 @@ import DrawingsToMake from './pages/drawings/DrawingsToMake';
 import CustomerQueryList from './pages/customerQueries/CustomerQueryList';
 import CustomerQueryDetail from './pages/customerQueries/CustomerQueryDetail';
 import OrderTimeline from './pages/customerQueries/OrderTimeline';
-import ProspectingList from './pages/prospecting/ProspectingList';
-import LinkedInCalendar from './pages/prospecting/LinkedInCalendar';
-import SocialPlan from './pages/prospecting/SocialPlan';
-import LinkedInConnections from './pages/prospecting/LinkedInConnections';
 import PolicyGuide from './pages/PolicyGuide';
 
 const ManufacturingPlan = lazy(() => import('./pages/manufacturing/ManufacturingPlan'));
@@ -142,27 +138,6 @@ export default function App() {
           <Route path="suppliers" element={
             <ProtectedRoute roles={['owner','admin','accounts']} module="suppliers">
               <SupplierList />
-            </ProtectedRoute>
-          } />
-
-          <Route path="prospecting" element={
-            <ProtectedRoute roles={['owner','admin','accounts']} module="prospecting">
-              <ProspectingList />
-            </ProtectedRoute>
-          } />
-          <Route path="prospecting/linkedin" element={
-            <ProtectedRoute roles={['owner','admin','accounts']} module="prospecting">
-              <LinkedInCalendar />
-            </ProtectedRoute>
-          } />
-          <Route path="prospecting/linkedin-connections" element={
-            <ProtectedRoute roles={['owner','admin','accounts']} module="prospecting">
-              <LinkedInConnections />
-            </ProtectedRoute>
-          } />
-          <Route path="prospecting/social" element={
-            <ProtectedRoute roles={['owner','admin','accounts']} module="prospecting">
-              <SocialPlan />
             </ProtectedRoute>
           } />
 

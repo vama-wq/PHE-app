@@ -8,7 +8,7 @@ const { authenticate, authorize } = require('../middleware/auth');
 // that group ... ideas on how further increase connections organically".
 // The LinkedIn agent fills the li_* tables every evening (read-only on LinkedIn). The owner does every LinkedIn action
 // herself: Connect, thank-you notes, joining groups, posting. This page only shows the work and keeps her ticks.
-const SALES = ['owner', 'admin', 'accounts'];
+const SALES = ['owner'];   // owner only since the marketing dashboard (31 Dec 2026)
 const DAILY = 15;          // invitations a day (LinkedIn flags accounts that send many unanswered invites)
 const WEEKLY_CAP = 80;     // LinkedIn allows roughly 100 a week; stop well before it
 const POST_STATUSES = ['ready', 'posted', 'skip'];

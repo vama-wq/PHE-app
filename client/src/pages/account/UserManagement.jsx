@@ -8,7 +8,7 @@ import {
   UserCog, Plus, RotateCcw, Pencil, Trash2, ShieldAlert,
   LayoutDashboard, ClipboardList, FileText, Package, Users,
   Box, Wrench, Truck, FlaskConical, ShoppingCart, Building2,
-  CheckSquare, Square, Shield, BarChart2, Target
+  CheckSquare, Square, Shield, BarChart2
 } from 'lucide-react';
 
 const ROLES = ['owner', 'admin', 'accounts', 'design', 'production'];
@@ -32,7 +32,6 @@ const ALL_MODULES = [
   { id: 'petty-cash',        label: 'Account Statement', icon: ShoppingCart,     roles: ['owner','accounts'] },
   { id: 'payroll',           label: 'Payroll',           icon: ShoppingCart,     roles: ['owner','accounts'] },
   { id: 'suppliers',         label: 'Suppliers',         icon: Building2,        roles: ['owner','admin','accounts'] },
-  { id: 'prospecting',       label: 'Prospecting',       icon: Target,           roles: ['owner','admin','accounts'] },
   { id: 'customers',         label: 'Customers',         icon: Users,            roles: ['admin','owner'] },
   { id: 'products',          label: 'Products',          icon: Box,              roles: null },
   { id: 'reports',           label: 'Reports',           icon: BarChart2,        roles: null },

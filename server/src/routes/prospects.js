@@ -3,7 +3,7 @@ const { getDB } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
 
 // Sales prospecting is a sales/management function — gate to these roles.
-const SALES = ['owner', 'admin', 'accounts'];
+const SALES = ['owner'];   // owner only since the marketing dashboard (31 Dec 2026)
 
 // Prospect statuses (owner, 26 Oct 2026): the sales pipeline plus the two that stop all campaign messages.
 const STATUSES = ['new', 'exported', 'contacted', 'replied', 'interested', 'quoted', 'won', 'not_interested', 'skip'];

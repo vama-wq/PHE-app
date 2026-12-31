@@ -111,11 +111,23 @@ app.use('/api/plating',          require('./routes/plating'));
 app.use('/api/capa',             require('./routes/capa'));
 app.use('/api/whatsapp',         require('./routes/whatsapp'));
 app.use('/api/linkedin',         require('./routes/linkedin'));
+// Owner's marketing dashboard API (31 Dec 2026), owner only. The page itself is /marketing.
+app.use('/api/marketing',        require('./routes/marketing'));
+
+// Prospecting left the factory app for the marketing dashboard (31 Dec 2026). Old links
+// (agent emails, bookmarks) land on the matching dashboard page instead of a blank screen.
+const OLD_PROSPECTING = { '': '/marketing/leads', '/social': '/marketing/social', '/linkedin': '/marketing/social', '/linkedin-connections': '/marketing/social' };
+app.get(['/prospecting', '/prospecting/*'], (req, res) => {
+  const rest = req.path.replace(/^\/prospecting/, '').replace(/\/+$/, '');
+  res.redirect(302, OLD_PROSPECTING[rest] || '/marketing');
+});
 
 // Serve React client in production
 if (process.env.NODE_ENV === 'production') {
   const clientDist = path.join(__dirname, '../../client/dist');
   app.use(express.static(clientDist));
+  // The marketing dashboard is its own page (client/marketing.html); its routes live under /marketing.
+  app.get(['/marketing', '/marketing/*'], (req, res) => res.sendFile(path.join(clientDist, 'marketing.html')));
   app.get('*', (req, res) => res.sendFile(path.join(clientDist, 'index.html')));
 }
 
@@ -143,12 +155,19 @@ server.on('error', (err) => {
 
 // WhatsApp alerts: normally started once migrations finish; the fallback timer
 // starts it anyway if a migration hangs (it makes sure of its own tables).
+//
+// SKIP_INITDB=1 (a local preview pointed at the live database): no migrations and no
+// WhatsApp worker, so the preview never changes the database or sends alerts twice.
 const { startWhatsAppWorker } = require('./lib/whatsapp');
-initDB()
-  .then(() => console.log('Database migrations complete'))
-  .catch((err) => console.error('initDB failed (server still running, will work once DB is reachable):', err.message))
-  .finally(() => startWhatsAppWorker());
-setTimeout(startWhatsAppWorker, 60000).unref();
+if (process.env.SKIP_INITDB !== '1') {
+  initDB()
+    .then(() => console.log('Database migrations complete'))
+    .catch((err) => console.error('initDB failed (server still running, will work once DB is reachable):', err.message))
+    .finally(() => startWhatsAppWorker());
+  setTimeout(startWhatsAppWorker, 60000).unref();
+} else {
+  console.log('SKIP_INITDB=1: database migrations and the WhatsApp worker are skipped');
+}
 
 // Async route handlers here mostly lack try/catch; without these handlers a
 // single rejected promise (e.g. a transient DB error mid-request) kills the

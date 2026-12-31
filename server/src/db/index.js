@@ -280,6 +280,15 @@ async function initDB(retries = 20, delayMs = 10000) {
           searched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           found       INTEGER NOT NULL DEFAULT 0
         )`);
+      // Marketing dashboard (owner, 31 Dec 2026): figures that live on the owner's Mac (SEO, tenders,
+      // blog, Gmail outreach, agents) are copied here by a small job every ~30 minutes, one row per key.
+      // Shapes: MARKETING_SNAPSHOTS.md. Read by GET /api/marketing/snapshots.
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS marketing_snapshots (
+          key        TEXT PRIMARY KEY,
+          data       JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`);
       await pool.query(`
         CREATE TABLE IF NOT EXISTS backup_log (
           id SERIAL PRIMARY KEY,

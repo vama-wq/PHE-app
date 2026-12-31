@@ -1,0 +1,45 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+/* The marketing dashboard has its own Tailwind setup (colours navy + accent). */
+@config "../../tailwind.marketing.config.js";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  :focus-visible {
+    outline: 3px solid #3f47b8;
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: #c3c8f0;
+  }
+}
+
+@layer utilities {
+  .tabular { font-variant-numeric: tabular-nums; }
+  .scrollbar-thin { scrollbar-width: thin; }
+}
+
+/* Drawer / dialog / toast motion. Switched off for people who ask for less motion. */
+@keyframes mkt-slide-right { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes mkt-slide-left { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+@keyframes mkt-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mkt-pop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+.mkt-slide-right { animation: mkt-slide-right .2s ease-out; }
+.mkt-slide-left { animation: mkt-slide-left .2s ease-out; }
+.mkt-fade { animation: mkt-fade .15s ease-out; }
+.mkt-pop { animation: mkt-pop .15s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .mkt-slide-right, .mkt-slide-left, .mkt-fade, .mkt-pop { animation: none; }
+}
