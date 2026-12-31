@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Sparkles, AlertTriangle } from 'lucide-react';
 import api from '../../lib/api';
 import { REASONS, UNITS, EWAY_LIMIT, placeOfSupply, isGstin, money } from '../../lib/challans';
+import { PlatingSendPanel } from '../../components/PlatingChallan';
 
 const todayIst = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const emptyLine = () => ({ description: '', sub: '', hsn: '', qty: '', unit: 'Nos', weight_kg: '', value: '', incl_gst: false });
@@ -23,6 +24,7 @@ const FOR = [
   { value: 'po', label: 'A purchase order', hint: 'the PO number prints on the challan' },
   { value: 'query', label: 'A customer query', hint: 'the query stays open' },
   { value: 'other', label: 'Something else', hint: 'e.g. goods wrongly delivered to us, samples' },
+  { value: 'plating', label: 'Plating', hint: 'job cards going to a plater — returnable, with the porter money' },
 ];
 
 export default function ChallanForm({ jobCardId = null, prefill: givenPrefill = null, onSaved, onCancel }) {
@@ -157,7 +159,7 @@ export default function ChallanForm({ jobCardId = null, prefill: givenPrefill = 
       {standalone && (
         <div className="rounded-xl border border-gray-200 p-3 space-y-2">
           <h3 className="text-sm font-semibold text-gray-700">What is this challan for? <span className="text-red-500">*</span></h3>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-5 gap-2">
             {FOR.map(o => (
               <button key={o.value} type="button" onClick={() => choose(o.value)}
                 className={`text-left rounded-lg border px-3 py-2 ${forWhat === o.value ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-500' : 'border-gray-200 hover:bg-gray-50'}`}>
@@ -205,6 +207,10 @@ export default function ChallanForm({ jobCardId = null, prefill: givenPrefill = 
           )}
         </div>
       )}
+      {standalone && forWhat === 'plating' && (
+        <PlatingSendPanel onCancel={onCancel} onDone={(r) => onSaved?.(r)} />
+      )}
+      {!(standalone && forWhat === 'plating') && <>
       {prefill?.not_at_dispatch && (
         <div className="flex gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
           <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />
@@ -341,6 +347,7 @@ export default function ChallanForm({ jobCardId = null, prefill: givenPrefill = 
         <button className="btn-secondary flex-1" onClick={onCancel} disabled={saving}>Cancel</button>
         <button className="btn-primary flex-1" onClick={save} disabled={saving}>{saving ? 'Making the challan…' : 'Make the challan'}</button>
       </div>
+      </>}
     </div>
   );
 }

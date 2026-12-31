@@ -4,10 +4,12 @@ import api from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
 import StatusBadge from '../../components/ui/StatusBadge';
 import Modal from '../../components/ui/Modal';
-import { fmtDate, fmtDateTime, daysUntil, PRODUCTION_STAGES, MANDATORY_STAGE_NOS, getStageLabel, stagesFor, downloadExcel, WORKER_NAME_STAGES, SCRAP_VALUE_STAGES, PLATING_STAGE, PLATING_COMPANIES, kgToG, coilWeightText, stageScrapText } from '../../lib/utils';
+import { fmtDate, fmtDateTime, daysUntil, PRODUCTION_STAGES, MANDATORY_STAGE_NOS, getStageLabel, stagesFor, downloadExcel, WORKER_NAME_STAGES, SCRAP_VALUE_STAGES, PLATING_STAGE, kgToG, coilWeightText, stageScrapText } from '../../lib/utils';
 import { printJobCardSlip } from '../../lib/printJobCardSlip';
 import { normalizeFittings } from '../../lib/heaterFittings';
 import { compressImage } from '../../lib/compressImage';
+import { PlatingSendPanel, PlatingReturnPanel } from '../../components/PlatingChallan';
+import { openChallanPrint } from '../../lib/challans';
 import {
   Wrench, Calendar, Plus, CheckSquare, Square, CheckCircle,
   X, ExternalLink, ClipboardList, Check, Image as ImageIcon,
@@ -1300,6 +1302,13 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
   }, [isGauge]);
 
   const isDone = stageData.done === 1;
+  // Stage 16 done: the plating challan the card went out on, to download again.
+  const [platingOut, setPlatingOut] = useState(null);
+  useEffect(() => {
+    if (stageDef.no !== PLATING_STAGE || !isDone || card.is_fg) return;
+    api.get(`/plating/cards/${card.id}/out`).then(r => setPlatingOut(r.data)).catch(() => {});
+  }, [stageDef.no, isDone, card.id]);
+  const isPlatingPanel = !card.is_fg && !isDone && (stageDef.no === PLATING_STAGE || stageDef.no === 17);
   // After 6pm: require a photo for any stage completion
   const isAfter6pm = new Date().getHours() >= 18;
   // photoAlwaysRequired: stages where upload IS the done action (Cleaning, Dispatch)
@@ -1328,9 +1337,11 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
     return req.filter(n => !stageMap[n]?.done).sort((a, b) => a - b);
   }, [stageDef.no, stageMap, card]);
 
-  const canMarkDone = () => {
+  // Stage 16: the plater is picked in the plating panel (it fills workerName).
+  const canMarkDoneIgnoringWorker = () => canMarkDone(true);
+  const canMarkDone = (skipWorker = false) => {
     if (isDone || saving) return false;
-    if (needsWorker && !workerName.trim()) return false;
+    if (needsWorker && !skipWorker && !workerName.trim()) return false;
     if (isBending && !heaterAdjustDone) return false;
     if (isBrazing) {
       if (!brazingAirPressure) return false;
@@ -1456,26 +1467,32 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
     }
   };
 
+  // Saves the stage as done (throws on a refusal). Plating stages 16/17 call it
+  // from the plating challan panel, after the challan's checks pass.
+  const saveStage = async (workerOverride) => {
+    const { v1, v2 } = buildValues();
+    const isDispatch = !!stageDef.isDispatch;
+    const remadeAtDispatch = parseInt(dispatchRemadeQty, 10) || 0;
+    const finalDispatchQty = (card.net_qty ?? card.qty ?? 0) + remadeAtDispatch;
+    await api.put(`/job-cards/${card.id}/checklist/${stageDef.no}`, {
+      done: true,
+      value1: isDispatch ? (dispatchRemadeReason || null) : v1,
+      value2: isDispatch ? null : v2,
+      rejection_qty: isDispatch ? 0 : rejQtyInt,
+      remade_qty: isDispatch ? remadeAtDispatch : (parseInt(remadeQty, 10) || 0),
+      worker_name: (typeof workerOverride === 'string' && workerOverride) || workerName || null,
+      scrap_value: String(scrapValue).trim() !== '' ? scrapValue : null, // '0' is a real entry
+      notes: notes || null,
+      ...(stageDef.coilWeight ? { coil_weight: coilWeight, coil_unit: 'g' } : {}),
+      ...(isDispatch ? { dispatched_qty: finalDispatchQty } : {}),
+    });
+  };
+
   const doMarkDone = async () => {
     setSaving(true);
     setError('');
     try {
-      const { v1, v2 } = buildValues();
-      const isDispatch = !!stageDef.isDispatch;
-      const remadeAtDispatch = parseInt(dispatchRemadeQty, 10) || 0;
-      const finalDispatchQty = (card.net_qty ?? card.qty ?? 0) + remadeAtDispatch;
-      await api.put(`/job-cards/${card.id}/checklist/${stageDef.no}`, {
-        done: true,
-        value1: isDispatch ? (dispatchRemadeReason || null) : v1,
-        value2: isDispatch ? null : v2,
-        rejection_qty: isDispatch ? 0 : rejQtyInt,
-        remade_qty: isDispatch ? remadeAtDispatch : (parseInt(remadeQty, 10) || 0),
-        worker_name: workerName || null,
-        scrap_value: String(scrapValue).trim() !== '' ? scrapValue : null, // '0' is a real entry
-        notes: notes || null,
-        ...(stageDef.coilWeight ? { coil_weight: coilWeight, coil_unit: 'g' } : {}),
-        ...(isDispatch ? { dispatched_qty: finalDispatchQty } : {}),
-      });
+      await saveStage();
       await onSaved();
     } catch (e) {
       // CAPA lock: send the user straight to the CAPA chat to complete it
@@ -1506,7 +1523,7 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
   };
 
   const handleUndo = async () => {
-    if (!window.confirm(`Undo Stage ${stageDef.no}: ${stageDef.name}?`)) return;
+    if (!window.confirm(`Undo Stage ${stageDef.no}: ${stageDef.name}?${stageDef.no === 17 ? '\n\nThe card goes back to "at the plater", and the return porter entry is taken out of the Account Statement if no other card came back on that trip.' : ''}`)) return;
     setSaving(true);
     setError('');
     try {
@@ -1663,26 +1680,18 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
         );
       })()}
 
-      {/* Stage 16 (In Plating): done by an outside vendor — pick the vendor */}
-      {needsWorker && isPlatingStage && (
+      {/* Stage 16 (In Plating): done by an outside plater. Ticking it makes the
+          returnable plating challan and enters the porter's money (owner,
+          31 Dec 2026) — the panel is further down, above the buttons. */}
+      {needsWorker && isPlatingStage && isDone && (
         <div className="mb-4">
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Plating vendor <span className="text-red-500">*</span>
-          </label>
-          {isDone && stageData.worker_name ? (
-            <div className="text-sm text-gray-700 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200">
-              {stageData.worker_name}
-            </div>
-          ) : (
-            <select className="input w-full" value={workerName} onChange={e => setWorkerName(e.target.value)} disabled={isDone}>
-              <option value="">Select the plating vendor…</option>
-              {/* A name entered before this list existed stays selectable */}
-              {workerName && !PLATING_COMPANIES.includes(workerName) && (
-                <option value={workerName}>{workerName} (as entered earlier)</option>
-              )}
-              {PLATING_COMPANIES.map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          )}
+          <label className="block text-sm font-medium text-gray-700 mb-1">Plater</label>
+          <div className="text-sm text-gray-700 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200 flex items-center gap-3">
+            <span className="flex-1">{stageData.worker_name || '—'}</span>
+            {platingOut?.challan_id && (
+              <button className="btn-secondary btn-sm flex items-center gap-1" onClick={() => openChallanPrint(platingOut.challan_id)}>Challan {platingOut.challan_no} — download</button>
+            )}
+          </div>
         </div>
       )}
 
@@ -2258,6 +2267,22 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
         )}
       </div>}
 
+      {/* Plating challan (stage 16) / the return trip (stage 17) — owner, 31 Dec 2026 */}
+      {isPlatingPanel && canManage && (
+        <div className="mt-4">
+          {stageDef.no === PLATING_STAGE ? (
+            <PlatingSendPanel cardId={card.id} onVendorChange={setWorkerName}
+              ready={canMarkDone() || (needsWorker && !workerName.trim() && canMarkDoneIgnoringWorker())}
+              notReadyHint={'Finish the stage first (the photo after 6 pm, or the rejection photo).'}
+              beforeSend={(vendorName) => saveStage(vendorName)} onDone={() => onSaved()} />
+          ) : (
+            <PlatingReturnPanel cardId={card.id}
+              ready={canMarkDone()} notReadyHint={needsWorker && !workerName.trim() ? 'Pick who did this stage first.' : 'Finish the stage first (the photo after 6 pm, or the rejection photo).'}
+              beforeSave={() => saveStage()} onDone={() => onSaved()} />
+          )}
+        </div>
+      )}
+
       {/* Error */}
       {error && (
         <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
@@ -2277,7 +2302,7 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
               Undo Stage
             </button>
           )}
-          {!isDone && canManage && (
+          {!isDone && canManage && !isPlatingPanel && (
             (!requiresPhoto || (photoRequiredAfter6pm && stagePhotoFile) || (photoRequiredForStage && stagePhotoFile) || stageDef.isDispatch)
           ) && (
             <button

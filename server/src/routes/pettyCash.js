@@ -8,7 +8,7 @@ const { createNotification, notifyRole } = require('./notifications');
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const istDay = (d) => { const t = new Date(new Date(d).getTime() + 5.5 * 3600e3); return `${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]}`; };
-const { statusAfterTrip, PLATING_COMPANIES } = require('../lib/plating');
+const { statusAfterTrip, platingCompanies, loadVendors } = require('../lib/plating');
 
 // Office Expense — Petty Cash ledger.
 // Categories are a fixed, owner-managed list. Accounts records expenses; the
@@ -391,6 +391,10 @@ router.post('/', authenticate, authorize('accounts', 'owner'), ...uploadPettyCas
       if (cat === 'Salary') return fail(400, 'Salary entries are posted automatically from Payroll');
       if (cat === 'Purchase Payment') return fail(400, 'Purchase Payment entries are posted from Purchases → Payments Due');
       if (cat === 'Purchase Transport') return fail(400, 'Purchase Transport entries are posted automatically when a purchase is received');
+      // Plating challans (owner, 31 Dec 2026): the porter's money is entered on
+      // the plating challan — at In Plating / Plating Completed, or by accounts
+      // in Delivery Challans → Plating — never here, so it is never entered twice.
+      if (cat === 'Plating Transportation') return fail(400, 'Plating transport is entered with the plating challan — production at In Plating / Plating Completed, or accounts in Delivery Challans → Plating');
 
       if (cat === BANK_WITHDRAWAL) {
         // Internal transfer: money leaves the Bank and lands in Cash in Hand.
@@ -436,10 +440,11 @@ router.post('/', authenticate, authorize('accounts', 'owner'), ...uploadPettyCas
       if (cat === PLATING) {
         // One of the coating vendors, a mandatory payment QR, and always
         // Unpaid Bank first (the owner marks it Paid to deduct the bank).
-        if (!PLATING_COMPANIES.some(c => c.toLowerCase() === to.toLowerCase())) {
-          return fail(400, `Pick a plating company (${PLATING_COMPANIES.join(' / ')})`);
+        const platers = await platingCompanies(db);
+        if (!platers.some(c => c.toLowerCase() === to.toLowerCase())) {
+          return fail(400, `Pick a plating company (${platers.join(' / ')})`);
         }
-        finalPaidTo = PLATING_COMPANIES.find(c => c.toLowerCase() === to.toLowerCase());
+        finalPaidTo = platers.find(c => c.toLowerCase() === to.toLowerCase());
         if (!req.file) return fail(400, 'A payment QR is required for Plating expenses');
         method = 'unpaid_bank';
       }
@@ -877,6 +882,16 @@ router.delete('/:id', authenticate, authorize('owner'), async (req, res) => {
     const db = getDB();
     const e = await db.get('SELECT * FROM petty_cash_entries WHERE id=$1', [id]);
     if (!e) return res.status(404).json({ error: 'Entry not found' });
+    // Porter money entered with a plating challan is undone there: cancel the
+    // challan (goods out) or untick Plating Completed (goods back).
+    const pt = await db.get(`SELECT t.direction, dc.challan_no FROM plating_trips t LEFT JOIN delivery_challans dc ON dc.id = t.challan_id
+      WHERE t.petty_cash_entry_id=$1 AND t.made_from='challan' LIMIT 1`, [id]).catch(() => null);
+    if (pt) {
+      return res.status(400).json({ error: pt.direction === 'sent'
+        ? `This is the porter money of plating challan ${pt.challan_no || ''} — cancel the challan in Delivery Challans to remove it.`
+        : 'This is the porter money of a plating return — untick Plating Completed on the card to remove it.' });
+    }
+    await loadVendors(db);
     // Salary entries are posted from an approved payroll run — don't orphan them
     if (e.payroll_line_id) {
       return res.status(400).json({ error: 'This is an auto-posted salary entry — it can\'t be deleted here' });
@@ -931,6 +946,16 @@ router.delete('/:id', authenticate, authorize('owner'), async (req, res) => {
               ORDER BY pt.id DESC LIMIT 1`, [ti.order_item_id, trip.id]);
           const status = prev.length ? statusAfterTrip(prev[0].direction, prev[0].vendor) : null;
           await client.query('UPDATE order_items SET plating_status=$1 WHERE id=$2', [status, ti.order_item_id]);
+        }
+        // The trip's cards go back to what their previous trip left them in too.
+        const { rows: tCards } = await client.query(
+          'SELECT DISTINCT job_card_id FROM plating_trip_items WHERE trip_id=$1 AND job_card_id IS NOT NULL', [trip.id]);
+        for (const tc of tCards) {
+          const { rows: prevC } = await client.query(
+            `SELECT pt.direction, pt.vendor FROM plating_trip_items pti JOIN plating_trips pt ON pt.id = pti.trip_id
+              WHERE pti.job_card_id=$1 AND pt.id <> $2 ORDER BY pt.id DESC LIMIT 1`, [tc.job_card_id, trip.id]);
+          await client.query('UPDATE job_cards SET plating_status=$1 WHERE id=$2',
+            [prevC.length ? statusAfterTrip(prevC[0].direction, prevC[0].vendor) : null, tc.job_card_id]);
         }
         await client.query('DELETE FROM plating_trips WHERE id=$1', [trip.id]); // cascades trip items
       }

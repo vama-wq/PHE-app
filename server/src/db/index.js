@@ -2785,6 +2785,57 @@ async function initDB(retries = 20, delayMs = 10000) {
       updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`);
+    // ── Plating challans (owner, 31 Dec 2026) ────────────────────────────────
+    // Goods going to a plater leave on a returnable delivery challan, made when
+    // production ticks "In Plating" (or by accounts from Delivery Challans);
+    // the porter's money goes into the Account Statement from that challan, and
+    // the return trip is entered at "Plating Completed". The plater list moves
+    // into the database so each plater's address and GSTIN print on the challan.
+    await pool.query(`CREATE TABLE IF NOT EXISTS plating_vendors (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      address TEXT,
+      gstin TEXT,
+      place_of_supply TEXT,
+      phone TEXT,
+      one_way BOOLEAN NOT NULL DEFAULT FALSE,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    // The six platers of the old fixed list ("Palsto Coat" was a misspelling of
+    // Plasto Coat). Peena Traders keeps Teflon goods for good (one way) and its
+    // address is already on the supplier list. Seeded once — ON CONFLICT keeps
+    // whatever the owner or accounts change later.
+    await pool.query(`INSERT INTO plating_vendors (name, one_way) VALUES
+      ('A S Plating', FALSE), ('Aesha Plating', FALSE), ('Accurate Plater', FALSE),
+      ('Akshar Enterprise', FALSE), ('Plasto Coat', FALSE), ('Peena Traders', TRUE)
+      ON CONFLICT (name) DO NOTHING`);
+    await pool.query(`UPDATE plating_vendors v SET address = s.address, gstin = s.gst_no, phone = COALESCE(v.phone, s.phone)
+      FROM suppliers s WHERE v.name = 'Peena Traders' AND s.name = 'Peena Traders' AND v.address IS NULL AND v.gstin IS NULL`);
+    await pool.query(`UPDATE production_checklist SET worker_name = 'Plasto Coat' WHERE stage_no = 16 AND worker_name = 'Palsto Coat'`);
+    await pool.query(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'delivery_challans_kind_check'
+                  AND pg_get_constraintdef(oid) NOT LIKE '%plating%') THEN
+        ALTER TABLE delivery_challans DROP CONSTRAINT delivery_challans_kind_check;
+        ALTER TABLE delivery_challans ADD CONSTRAINT delivery_challans_kind_check CHECK (kind IN ('dispatch','standalone','plating'));
+      END IF;
+    END $$`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS returnable BOOLEAN NOT NULL DEFAULT FALSE`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS returned_on DATE`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS plating_vendor_id INTEGER REFERENCES plating_vendors(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE plating_trips ADD COLUMN IF NOT EXISTS challan_id INTEGER REFERENCES delivery_challans(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE plating_trips ADD COLUMN IF NOT EXISTS vehicle_no TEXT`);
+    // 'challan' = entered with the plating challan flow (stage 16/17 or Delivery
+    // Challans) — undone there, never by deleting the Account Statement line.
+    await pool.query(`ALTER TABLE plating_trips ADD COLUMN IF NOT EXISTS made_from TEXT`);
+    await pool.query(`ALTER TABLE plating_trip_items ADD COLUMN IF NOT EXISTS qty NUMERIC`);
+    // Which challan a card went out / came back on, and cards with no order item can travel too.
+    await pool.query(`ALTER TABLE plating_trip_items ADD COLUMN IF NOT EXISTS challan_id INTEGER REFERENCES delivery_challans(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE plating_trip_items ALTER COLUMN order_item_id DROP NOT NULL`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_plating_trips_challan ON plating_trips(challan_id) WHERE challan_id IS NOT NULL`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_plating_trip_items_card ON plating_trip_items(job_card_id) WHERE job_card_id IS NOT NULL`);
 
       // Seed default users only on first run (empty table)
       const { rows } = await pool.query('SELECT COUNT(*) AS c FROM users');

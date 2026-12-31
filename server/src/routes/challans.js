@@ -12,6 +12,7 @@ const { createNotification } = require('./notifications');
 const dispatchRoutes = require('./dispatch');
 const C = require('../lib/challans');
 const { stampForChallan, specimenStamp } = require('../lib/challanStamp');
+const PC = require('../lib/platingChallan');
 
 const DISPATCHED = ['dispatched', 'resolved_dispatched', 'repaired_dispatched'];
 const LOCK_CHALLAN_NO = 731203;    // one number at a time
@@ -20,8 +21,18 @@ const READY = ['qc_approved'];
 const STAGE_WORD = (st) => ({ qc_pending: 'at QC pending', inventory_qc: 'at Inventory QC', in_progress: 'in production', pending: 'not started',
   on_hold: 'on hold', product_return: 'a returned product', repair_in_progress: 'in repair' }[st] || `at ${String(st || '').replace(/_/g, ' ')}`);
 
-const LIST_SQL = `SELECT dc.*, dc.challan_date::text AS challan_date, o.order_code, jc.job_card_no, jc.status AS job_card_status, q.query_no, po.po_number,
-    cu.name AS created_by_name, ok.name AS owner_ok_by_name, cx.name AS cancelled_by_name
+const LIST_SQL = `SELECT dc.*, dc.challan_date::text AS challan_date, dc.returned_on::text AS returned_on, o.order_code, jc.job_card_no, jc.status AS job_card_status, q.query_no, po.po_number,
+    cu.name AS created_by_name, ok.name AS owner_ok_by_name, cx.name AS cancelled_by_name,
+    -- A plating challan: its cards (and which are back) and the porter money on it.
+    CASE WHEN dc.kind = 'plating' THEN (SELECT json_agg(json_build_object('job_card_id', i.job_card_id, 'job_card_no', j.job_card_no, 'qty', i.qty,
+        'plating_status', j.plating_status,
+        'returned', EXISTS (SELECT 1 FROM plating_trip_items r JOIN plating_trips rt ON rt.id = r.trip_id
+                            WHERE rt.direction = 'returned' AND r.challan_id = dc.id AND r.job_card_id = i.job_card_id)) ORDER BY j.job_card_no)
+      FROM plating_trip_items i JOIN plating_trips t ON t.id = i.trip_id LEFT JOIN job_cards j ON j.id = i.job_card_id
+      WHERE t.challan_id = dc.id AND t.direction = 'sent') END AS plating_cards,
+    CASE WHEN dc.kind = 'plating' THEN (SELECT json_agg(json_build_object('direction', t.direction, 'paid_to', t.paid_to,
+        'amount', t.transport_cost, 'date', t.trip_date::text) ORDER BY t.id)
+      FROM plating_trips t WHERE t.id IN (SELECT trip_id FROM plating_trip_items WHERE challan_id = dc.id)) END AS plating_trips
   FROM delivery_challans dc
   LEFT JOIN orders o ON o.id = dc.order_id
   LEFT JOIN job_cards jc ON jc.id = dc.job_card_id
@@ -262,10 +273,18 @@ router.get('/:id', authenticate, authorize('accounts', 'owner', 'admin'), async 
   res.json(withState(ch));
 });
 
-router.get('/:id/print', authenticate, authorize('accounts', 'owner', 'admin'), async (req, res) => {
+// Production prints the plating challans it makes at "In Plating"; every
+// other challan stays with accounts, the owner and admin.
+router.get('/:id/print', authenticate, authorize('accounts', 'owner', 'admin', 'production'), async (req, res) => {
   const ch = await getDB().get(`SELECT dc.*, dc.challan_date::text AS challan_date, po.po_number FROM delivery_challans dc
     LEFT JOIN purchase_orders po ON po.id = dc.po_id WHERE dc.id=$1`, [req.params.id]);
   if (!ch) return res.status(404).json({ error: 'Challan not found' });
+  if (req.user.role === 'production' && ch.kind !== 'plating') return res.status(403).json({ error: 'Access denied' });
+  // A plating challan carries no stamp — the letters VMS sign it (owner, 31 Dec 2026).
+  if (ch.kind === 'plating') {
+    res.set('Cache-Control', 'no-store');
+    return res.type('html').send(C.renderChallanHtml(ch, { sign: 'VMS' }));
+  }
   if (ch.needs_owner_ok && !ch.owner_ok_at && ch.status === 'issued') {
     return res.status(400).json({ error: `${ch.challan_no} is waiting for the owner's OK — it can be printed once she gives it.` });
   }
@@ -325,6 +344,17 @@ router.post('/:id/cancel', authenticate, authorize('accounts', 'owner'), async (
   const ch = await db.get(`SELECT dc.*, jc.status AS job_card_status FROM delivery_challans dc LEFT JOIN job_cards jc ON jc.id = dc.job_card_id WHERE dc.id=$1`, [req.params.id]);
   if (!ch) return res.status(404).json({ error: 'Challan not found' });
   if (ch.status === 'cancelled') return res.json({ message: 'Already cancelled' });
+  // A plating challan also takes back its porter entry and the cards' "In Plating".
+  if (ch.kind === 'plating') {
+    try {
+      const r = await PC.cancel(db, ch, reason, req.user);
+      if (r.error) return res.status(400).json({ error: r.error });
+      return res.json({ message: 'Cancelled' });
+    } catch (e) {
+      if (e.code === '55P03') return res.status(503).json({ error: 'Someone else is saving the same thing — try again in a moment.' });
+      throw e;
+    }
+  }
   if (ch.kind === 'dispatch' && DISPATCHED.includes(ch.job_card_status) && req.user.role !== 'owner') {
     return res.status(403).json({ error: 'The goods already left on this challan — only the owner can cancel it.' });
   }

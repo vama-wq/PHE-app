@@ -178,8 +178,9 @@ function fmtMoney(n) {
 const fmtQty = (n) => { const v = Number(n); return Number.isInteger(v) ? String(v) : String(Math.round(v * 1000) / 1000); };
 const blankLine = '<span class="blank">____________</span>';
 
-function renderChallanHtml(ch, { stamp = null } = {}) {
-  const img = { header: headerImage(), stamp };
+// sign: 'VMS' → no stamp; the letters VMS sign it (plating challans, owner 31 Dec 2026).
+function renderChallanHtml(ch, { stamp = null, sign = null } = {}) {
+  const img = { header: headerImage(), stamp: sign ? null : stamp };
   const lines = Array.isArray(ch.lines) ? ch.lines : [];
   const value = Number(ch.total_value) || 0;
   const eway = String(ch.eway_bill_no || '').trim()
@@ -229,6 +230,7 @@ function renderChallanHtml(ch, { stamp = null } = {}) {
   .stampbox .shield { position: absolute; inset: 0; }
   .stamp { height: 56px; display: block; pointer-events: none; }
   .onscreen { display: none; }
+  .vms { font-family: "Brush Script MT", "Segoe Script", "Lucida Handwriting", cursive; font-size: 30px; line-height: 56px; height: 60px; letter-spacing: 2px; }
   @media screen { .stamp { filter: blur(3.5px); opacity: .55; } .onscreen { display: block; font-size: 9.5px; color: #555; font-weight: normal; } }
   .blank { color: #555; }
   .void { position: absolute; top: 330px; left: 0; right: 0; text-align: center; font-size: 92px; font-weight: 900;
@@ -246,6 +248,7 @@ function renderChallanHtml(ch, { stamp = null } = {}) {
   <table class="box"><tr>
     <td><b>Challan No. :</b> ${esc(ch.challan_no)}<br><b>Date :</b> ${esc(fmtDate(ch.challan_date))}<br>
       <b>Consignor GSTIN :</b> ${esc(CONSIGNOR.gstin)}<br><b>Place of Supply :</b> ${esc(ch.place_of_supply || '')}
+      ${ch.kind === 'plating' ? `<br><b>Returnable :</b> ${ch.returnable ? 'YES — to come back after plating' : 'No'}` : ''}
       ${ch.po_number ? `<br><b>Ref. PO No. :</b> ${esc(ch.po_number)}` : ''}</td>
     <td><b>Transporter :</b> ${ch.transporter ? esc(ch.transporter) : blankLine}<br><b>LR / GR No. :</b> ${ch.lr_no ? esc(ch.lr_no) : blankLine}<br>
       <b>Vehicle No. :</b> ${ch.vehicle_no ? esc(ch.vehicle_no) : blankLine}<br>${eway}</td>
@@ -267,7 +270,7 @@ function renderChallanHtml(ch, { stamp = null } = {}) {
   <table class="sign"><tr>
     <td>Received the above goods in good condition.<br><br><br><b>Receiver's Signature &amp; Stamp</b><br>Date : ____________</td>
     <td class="c"><b>For ${esc(CONSIGNOR.name)}</b>
-      ${img.stamp && !cancelled ? `<div class="stampbox"><img class="stamp" src="data:${esc(img.stamp.mime)};base64,${img.stamp.b64}" alt="" draggable="false"><div class="shield"></div></div>
+      ${sign && !cancelled ? `<div class="vms">${esc(sign)}</div>` : img.stamp && !cancelled ? `<div class="stampbox"><img class="stamp" src="data:${esc(img.stamp.mime)};base64,${img.stamp.b64}" alt="" draggable="false"><div class="shield"></div></div>
       <div class="onscreen">The stamp prints sharp on paper / Save as PDF only.</div>` : '<div style="height:60px"></div>'}
       <b>Authorised Signatory</b></td>
   </tr></table>

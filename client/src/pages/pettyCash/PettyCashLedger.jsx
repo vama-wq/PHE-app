@@ -6,7 +6,8 @@ import SupplierModal from '../../components/SupplierModal';
 import InventoryItemModal from '../../components/InventoryItemModal';
 import StockExistingPartModal from './StockExistingPartModal';
 import CategorySelect from '../../components/CategorySelect';
-import { fmtDate, downloadExcel, toDateInput, istTodayInput, PLATING_COMPANIES } from '../../lib/utils';
+import { fmtDate, downloadExcel, toDateInput, istTodayInput } from '../../lib/utils';
+import { usePlatingVendors } from '../../components/PlatingChallan';
 import { Wallet, Plus, Download, ExternalLink, Trash2, TrendingUp, TrendingDown, Upload, BookOpen, ArrowLeft, Building2, Landmark, Clock, CheckCircle, FlaskConical, XCircle, Boxes, CheckSquare, Square, Droplets, ChevronDown, ChevronRight, Printer, Paperclip, Search } from 'lucide-react';
 
 const inr = (n) => `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -15,9 +16,6 @@ const MACHINERY = 'Machinery';
 const SAMPLING = 'Sampling';
 const EMPLOYEE_EXPENSE = 'Employee Expense';
 const PLATING = 'Plating';
-// Vendors that keep the goods — sending there is a one-way transfer, no return
-// leg (kept in sync with server/src/lib/plating.js).
-const ONE_WAY_VENDORS = ['Peena Traders'];
 const PLATING_TRANSPORT = 'Plating Transportation';
 const BANK_WITHDRAWAL = 'Bank Withdrawal'; // bank down → cash in hand up (linked top-up)
 const BANK_TRANSFER = 'Bank Transfer';     // one bank account down → another up (linked pair)
@@ -1076,12 +1074,11 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
   // asking). The saved expense's id links the stock entry back to it.
   const [partMode, setPartMode] = useState(null);
   const [savedEntryId, setSavedEntryId] = useState(null);
-  // Plating Transportation: pick which Nickel/Electropolish/Teflon items this trip
-  // carries (send out or bring back) — one cash bill shared across them.
-  const [platingDir, setPlatingDir] = useState('sent');   // 'sent' | 'returned'
-  const [platingItems, setPlatingItems] = useState([]);   // eligible job cards
-  const [platingSel, setPlatingSel] = useState({});       // order_item_id -> true
-  const [platingVendor, setPlatingVendor] = useState('');
+  // Plating Transportation is no longer entered here (owner, 31 Dec 2026): the
+  // porter's money goes in with the plating challan — production at In Plating
+  // / Plating Completed, or accounts in Delivery Challans → Plating.
+  const { vendors: platers } = usePlatingVendors();
+  const PLATING_COMPANIES = platers.filter(v => v.active).map(v => v.name);
   const set = k => e => setF(p => ({ ...p, [k]: e.target.value }));
 
   useEffect(() => {
@@ -1089,7 +1086,7 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
     // Hide the system-managed 'Salary' category from manual entry
     // Hide system-managed categories from manual entry: Salary (payroll),
     // Purchase Payment (Payments Due) and Purchase Transport (PO receive).
-    api.get('/petty-cash/categories').then(r => setCategories((r.data || []).filter(c => !['Salary', 'Purchase Payment', 'Purchase Transport'].includes(c)))).catch(() => {});
+    api.get('/petty-cash/categories').then(r => setCategories((r.data || []).filter(c => !['Salary', 'Purchase Payment', 'Purchase Transport', 'Plating Transportation'].includes(c)))).catch(() => {});
     api.get('/petty-cash/companies').then(r => setCompanies(r.data || [])).catch(() => {});
     api.get('/payroll/employees').then(r => setEmployees((r.data || []).filter(e => e.active))).catch(() => {});
   }, []);
@@ -1104,15 +1101,6 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
   const empNeedsWorker = isEmpExpense && EMP_TYPES_WORKER.includes(f.emp_expense_type);
   const needsReceipt = !isTopUp && !isPlatingTransport && !isBankWithdrawal && !isBankTransfer && parseFloat(f.amount) > receiptLimit;
 
-  // Load the eligible plating items whenever the trip direction changes
-  useEffect(() => {
-    if (!isPlatingTransport) return;
-    setPlatingSel({});
-    api.get(`/plating/eligible?direction=${platingDir}`).then(r => setPlatingItems(r.data || [])).catch(() => setPlatingItems([]));
-  }, [isPlatingTransport, platingDir]);
-  const platingSelIds = Object.keys(platingSel).map(Number);
-  const platingShare = platingSelIds.length && parseFloat(f.amount) > 0
-    ? Math.round((parseFloat(f.amount) / platingSelIds.length) * 100) / 100 : 0;
 
   const addCategory = async () => {
     const name = window.prompt('New category name:');
@@ -1145,10 +1133,6 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
       }
       if (isMachinery && !f.description.trim()) return setError('Description is required for Machinery.');
       if (isPlating && !receipt) return setError('A payment QR is required for Plating.');
-      if (isPlatingTransport && platingSelIds.length === 0) return setError('Select the job card(s) this transport carried.');
-      // The vendor decides whether the goods are expected back — leaving it
-      // blank would silently put a one-way transfer on the return list.
-      if (isPlatingTransport && platingDir === 'sent' && !platingVendor) return setError('Select the plating vendor.');
       if (isSampling && !f.repeat_sample_id) {
         if (!f.item_name.trim()) return setError('Item name is required for Sampling.');
         if (!f.unit.trim()) return setError('Unit is required for Sampling.');
@@ -1158,17 +1142,6 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
     }
     setSaving(true);
     try {
-      // Plating Transportation posts as a plating trip: the server records the
-      // items' send/return status AND creates the cash ledger entry in one go.
-      if (isPlatingTransport) {
-        await api.post('/plating/trips', {
-          direction: platingDir, card_ids: platingSelIds, vendor: platingVendor,
-          paid_to: f.paid_to.trim(), transport_cost: f.amount,
-          trip_date: f.entry_date, notes: f.description,
-        });
-        onSaved();
-        return;
-      }
       const fd = new FormData();
       fd.append('entry_type', type);
       fd.append('entry_date', f.entry_date);
@@ -1503,73 +1476,6 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
                     </div>
                   </div>
                 </>)}
-              </div>
-            )}
-
-            {isPlatingTransport && (
-              <div className="border border-cyan-200 bg-cyan-50/50 rounded-xl p-3 space-y-3">
-                <p className="text-xs text-cyan-700 font-medium flex items-center gap-1">
-                  <Droplets size={13} /> Which items did this transport carry? Paid To above is the transporter.
-                </p>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setPlatingDir('sent')}
-                    className={`btn-sm rounded-lg px-3 py-1.5 text-xs font-medium border ${platingDir === 'sent' ? 'bg-cyan-600 text-white border-cyan-600' : 'bg-white text-gray-600 border-gray-200'}`}>
-                    Sending to plating
-                  </button>
-                  <button type="button" onClick={() => setPlatingDir('returned')}
-                    className={`btn-sm rounded-lg px-3 py-1.5 text-xs font-medium border ${platingDir === 'returned' ? 'bg-cyan-600 text-white border-cyan-600' : 'bg-white text-gray-600 border-gray-200'}`}>
-                    Returning from plating
-                  </button>
-                </div>
-                {platingDir === 'sent' && (
-                  <div>
-                    <label className="label">Plating vendor <span className="text-red-500">*</span></label>
-                    <select className="input" value={platingVendor} onChange={e => setPlatingVendor(e.target.value)}>
-                      <option value="">— select —</option>
-                      {PLATING_COMPANIES.map(v => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                    {ONE_WAY_VENDORS.includes(platingVendor) && (
-                      <p className="text-[11px] text-amber-700 mt-1">
-                        {platingVendor} keeps the goods — these items are marked <b>transferred</b>, no return trip is expected.
-                        The order carries on to QC &amp; Dispatch as usual.
-                      </p>
-                    )}
-                  </div>
-                )}
-                <div>
-                  <label className="label">Items ({platingDir === 'sent' ? 'ready to send' : 'currently out for plating'}) <span className="text-red-500">*</span></label>
-                  {platingItems.length === 0 ? (
-                    <p className="text-xs text-gray-400 bg-white border border-gray-100 rounded-lg px-3 py-2">
-                      {platingDir === 'sent' ? 'No Nickel-Plating / Electropolish / Teflon-Coating items are ready to send.' : 'Nothing is currently out for plating.'}
-                    </p>
-                  ) : (
-                    <div className="max-h-44 overflow-y-auto border border-gray-100 rounded-lg divide-y divide-gray-50 bg-white">
-                      {/* A consignment is one job card's batch, not a whole
-                          item: an item over 50 pcs runs as several cards whose
-                          pieces reach the plater at different times. */}
-                      {platingItems.map(it => {
-                        const checked = !!platingSel[it.job_card_id];
-                        const partOfItem = Number(it.card_qty) > 0 && Number(it.card_qty) !== Number(it.quantity);
-                        return (
-                          <button type="button" key={it.job_card_id}
-                            onClick={() => setPlatingSel(p => { const n = { ...p }; if (n[it.job_card_id]) delete n[it.job_card_id]; else n[it.job_card_id] = true; return n; })}
-                            className={`w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-gray-50 ${checked ? 'bg-cyan-50/60' : ''}`}>
-                            {checked ? <CheckSquare size={15} className="text-cyan-600 flex-shrink-0" /> : <Square size={15} className="text-gray-300 flex-shrink-0" />}
-                            <span className="text-sm text-gray-800 truncate">{it.job_card_no || it.drawing_number || it.product_code}</span>
-                            <span className="text-xs text-gray-400 truncate">
-                              {it.order_code} · {it.plating_instructions} · {it.card_qty} pcs{partOfItem ? ` of ${it.quantity}` : ''}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-                {platingShare > 0 && (
-                  <p className="text-[11px] text-cyan-800">
-                    {platingSelIds.length} job card(s) — per-card transport share: <b>₹{platingShare.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</b>
-                  </p>
-                )}
               </div>
             )}
 

@@ -1350,6 +1350,20 @@ router.put('/:id/checklist/:stage', authenticate, authorize('production', 'owner
     });
   }
 
+  // Plating challans (owner, 31 Dec 2026): a card sent on a plating challan
+  // cannot be unticked from "In Plating" while the challan stands — accounts
+  // cancel the challan (that takes back the porter entry and unticks it).
+  // Unticking "Plating Completed" puts the card back at the plater and takes
+  // the return porter entry away when no other card shared that trip.
+  if (!done && !isFg && stageNo === 16) {
+    const live = await require('../lib/platingChallan').liveChallanFor(db, jobCardId);
+    if (live) return res.status(400).json({ error: `${jcCard.job_card_no} went to the plater on challan ${live.challan_no}. To undo, accounts cancel that challan in Delivery Challans — then tick In Plating again for a new one.`, code: 'PLATING_CHALLAN' });
+  }
+  if (!done && !isFg && stageNo === 17) {
+    try { await require('../lib/platingChallan').undoReturnFor(db, jobCardId, req.user.id); }
+    catch (e) { console.error('[checklist] plating return undo failed:', e.message); return res.status(500).json({ error: 'Could not undo the plating return — nothing was changed.' }); }
+  }
+
   const rejQty = parseInt(rejection_qty, 10) || 0;
   const remQty = parseInt(remade_qty, 10) || 0;
 
@@ -2200,4 +2214,5 @@ module.exports = router;
 // dispatch.js needs this: marking one card dispatched must recompute the order
 // from every card, not stamp it closed.
 module.exports.syncOrderStatus = syncOrderStatus;
+module.exports.updateJobCardAfterStageChange = updateJobCardAfterStageChange;
 module.exports.generateJobCard = generateJobCard;

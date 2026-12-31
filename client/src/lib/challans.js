@@ -52,6 +52,13 @@ export function challanState(ch) {
   if (ch.status === 'cancelled') return { label: 'Cancelled', cls: 'bg-gray-100 text-gray-500 border-gray-200' };
   if (ch.needs_owner_ok && !ch.owner_ok_at) return { label: "Waiting for owner's OK", cls: 'bg-amber-50 text-amber-800 border-amber-200' };
   if ((ch.missing || []).length) return { label: 'E-way bill no. needed', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+  if (ch.kind === 'plating') {
+    const cards = ch.plating_cards || [];
+    if (!ch.returnable) return { label: 'Plating · not returnable', cls: 'bg-violet-50 text-violet-700 border-violet-200' };
+    if (ch.returned_on) return { label: `Returned ${String(ch.returned_on).split('-').reverse().join('.')}`, cls: 'bg-green-50 text-green-700 border-green-200' };
+    if (cards.some(c => c.returned)) return { label: 'Part back from the plater', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+    return { label: 'At the plater', cls: 'bg-violet-50 text-violet-700 border-violet-200' };
+  }
   if (ch.kind === 'dispatch' && ['dispatched', 'resolved_dispatched', 'repaired_dispatched'].includes(ch.job_card_status)) {
     return { label: 'Dispatched', cls: 'bg-green-50 text-green-700 border-green-200' };
   }

@@ -11,6 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import { fmtDate } from '../../lib/utils';
 import { openChallanPrint, challanState, reasonLabel, money } from '../../lib/challans';
 import ChallanForm from './ChallanForm';
+import { PlatersBox, PlatingReturnPanel } from '../../components/PlatingChallan';
 
 export default function DeliveryChallans() {
   const { user } = useAuthStore();
@@ -52,6 +53,7 @@ export default function DeliveryChallans() {
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
       {user?.role === 'owner' && <StampBox />}
+      {canMake && <PlatersBox />}
 
       <div className="card overflow-x-auto">
         {!rows ? <p className="p-8 text-center text-gray-400">Loading…</p> : !rows.length ? (
@@ -75,7 +77,9 @@ export default function DeliveryChallans() {
                     <td className="px-4 py-2.5">{ch.consignee_name}</td>
                     <td className="px-4 py-2.5">{reasonLabel(ch.reason, ch.reason_other)}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{money(ch.total_value)}</td>
-                    <td className="px-4 py-2.5 text-xs text-gray-600">{[ch.job_card_no, ch.order_code, ch.query_no, ch.po_number && `PO ${ch.po_number}`].filter(Boolean).join(' · ') || '—'}</td>
+                    <td className="px-4 py-2.5 text-xs text-gray-600">{ch.kind === 'plating'
+                      ? `Plating · ${(ch.plating_cards || []).map(c => c.job_card_no).join(', ')}`
+                      : [ch.job_card_no, ch.order_code, ch.query_no, ch.po_number && `PO ${ch.po_number}`].filter(Boolean).join(' · ') || '—'}</td>
                     <td className="px-4 py-2.5"><span className={`text-xs px-2 py-0.5 rounded-full border whitespace-nowrap ${st.cls}`}>{st.label}</span></td>
                     <td className="px-4 py-2.5 text-right" onClick={e => e.stopPropagation()}>
                       {!(ch.needs_owner_ok && !ch.owner_ok_at && ch.status === 'issued') && (
@@ -183,6 +187,8 @@ export function ChallanDetail({ id, onClose, onChanged }) {
             ))}</tbody>
           </table>
 
+          {ch.kind === 'plating' && <PlatingInfo ch={ch} canAct={canEdit} onChanged={() => { load(); onChanged?.(); }} />}
+
           {t && (
             <div className="rounded-xl border border-gray-200 p-3">
               <div className="text-xs text-gray-500 uppercase tracking-wide mb-2">Transport {canEdit && <span className="normal-case">— can be filled in now and printed again</span>}</div>
@@ -216,6 +222,32 @@ export function ChallanDetail({ id, onClose, onChanged }) {
         </div>
       )}
     </Modal>
+  );
+}
+
+// A plating challan: its cards (which are back), the porter money going and
+// coming, and "Goods came back" for accounts.
+function PlatingInfo({ ch, canAct, onChanged }) {
+  const [back, setBack] = useState(false);
+  const cards = ch.plating_cards || [];
+  const out = cards.filter(c => !c.returned && c.plating_status === 'out_for_plating');
+  return (
+    <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3 space-y-2">
+      <div className="text-xs text-violet-900 uppercase tracking-wide">Plating — {ch.returnable ? 'returnable' : 'not returnable (the plater keeps the goods)'} · signed VMS, no stamp</div>
+      <div className="flex flex-wrap gap-2">
+        {cards.map(c => (
+          <span key={c.job_card_id} className={`text-xs px-2 py-0.5 rounded-full border ${c.returned ? 'bg-green-50 text-green-700 border-green-200' : 'bg-white text-gray-700 border-gray-200'}`}>
+            {c.job_card_no}{c.qty ? ` · ${Number(c.qty)} pcs` : ''}{ch.returnable ? (c.returned ? ' · back' : ' · at the plater') : ''}
+          </span>
+        ))}
+      </div>
+      {(ch.plating_trips || []).length > 0 && (
+        <div className="text-xs text-gray-600">Porter: {(ch.plating_trips || []).map(t => `${t.direction === 'sent' ? 'going' : 'back'} ${t.date} — ${t.paid_to}, ₹${money(t.amount)}`).join(' · ')}</div>
+      )}
+      {canAct && ch.returnable && out.length > 0 && (back
+        ? <PlatingReturnPanel challan={ch} onCancel={() => setBack(false)} onDone={() => { setBack(false); onChanged(); }} />
+        : <button className="btn-secondary btn-sm" onClick={() => setBack(true)}>Goods came back…</button>)}
+    </div>
   );
 }
 
