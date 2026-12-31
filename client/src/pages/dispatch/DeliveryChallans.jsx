@@ -244,9 +244,11 @@ function StampBox() {
   if (!info) return null;
   return (
     <div className={`rounded-lg border px-4 py-2.5 text-sm flex items-center gap-4 ${info.has_stamp ? 'border-gray-200 bg-white' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
-      {preview && <img src={preview} alt="Signatory stamp" className="h-12 w-auto" />}
+      {preview && <img src={preview} alt="Stamp specimen" className="h-12 w-auto select-none pointer-events-none" draggable={false} />}
       <span className="flex-1">
-        {info.has_stamp ? 'Signatory stamp printed on the challans (only you see this).' : 'No signatory stamp yet — challans print with an empty signature box. Upload your stamp image (PNG or JPG) once.'}
+        {info.has_stamp
+          ? 'Your stamp is on file (only you see this box). No one can view or download it — not even here: this is a SPECIMEN copy. Each challan prints it with its own number and date written across it, blurred on screen and sharp only on paper / PDF.'
+          : 'No signatory stamp yet — challans print with an empty signature box. Upload your stamp image (PNG or JPG) once. No one can view or download it after that; each challan prints it with its own number and date across it.'}
         {msg && <span className="ml-2 font-medium">{msg}</span>}
       </span>
       <label className={`btn-secondary btn-sm cursor-pointer ${busy ? 'opacity-50 pointer-events-none' : ''}`}>

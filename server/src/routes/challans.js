@@ -11,6 +11,7 @@ const { authenticate, authorize } = require('../middleware/auth');
 const { createNotification } = require('./notifications');
 const dispatchRoutes = require('./dispatch');
 const C = require('../lib/challans');
+const { stampForChallan, specimenStamp } = require('../lib/challanStamp');
 
 const DISPATCHED = ['dispatched', 'resolved_dispatched', 'repaired_dispatched'];
 const LOCK_CHALLAN_NO = 731203;    // one number at a time
@@ -50,9 +51,14 @@ router.get('/stamp', authenticate, authorize('accounts', 'owner', 'admin'), asyn
   const r = await getDB().get(`SELECT mime, updated_at FROM app_assets WHERE key = 'edc_stamp'`).catch(() => null);
   res.json({ has_stamp: !!r, updated_at: r?.updated_at || null });
 });
+// The owner's look at her stamp — as a SPECIMEN copy; no one, not even the
+// owner, can get the clean stamp back out of the app.
 router.get('/stamp/image', authenticate, authorize('owner'), async (req, res) => {
-  const s = await C.loadStamp(getDB());
-  if (!s) return res.status(404).end();
+  const raw = await C.loadStamp(getDB());
+  if (!raw) return res.status(404).end();
+  const s = await specimenStamp(raw).catch(() => null);
+  if (!s) return res.status(500).end();
+  res.set('Cache-Control', 'no-store');
   res.type(s.mime).send(Buffer.from(s.b64, 'base64'));
 });
 const stampUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 3 * 1024 * 1024 } }).single('stamp');
@@ -263,7 +269,14 @@ router.get('/:id/print', authenticate, authorize('accounts', 'owner', 'admin'), 
   if (ch.needs_owner_ok && !ch.owner_ok_at && ch.status === 'issued') {
     return res.status(400).json({ error: `${ch.challan_no} is waiting for the owner's OK — it can be printed once she gives it.` });
   }
-  res.type('html').send(C.renderChallanHtml(ch, { stamp: await C.loadStamp(getDB()) }));
+  // Never the clean stamp: a copy with this challan's number and date across it.
+  let stamp = null;
+  if (ch.status === 'issued') {
+    try { stamp = await stampForChallan(await C.loadStamp(getDB()), ch); }
+    catch (e) { console.error('[challans] stamp:', e.message); stamp = null; }
+  }
+  res.set('Cache-Control', 'no-store');
+  res.type('html').send(C.renderChallanHtml(ch, { stamp }));
 });
 
 // Transport details come in later (LR, vehicle, e-way bill — the e-way bill is

@@ -149,7 +149,8 @@ function missingForDispatch(ch) {
 // ── The print ────────────────────────────────────────────────────────────────
 // The letterhead is in the code; the signatory's stamp is not (it is her
 // signature) — it is kept in the database (app_assets 'edc_stamp') and read
-// at print time. No stamp stored → the signatory box prints without it.
+// at print time, and only ever leaves the server as a copy marked for one
+// challan (lib/challanStamp.js). No stamp stored → an empty signatory box.
 let HEADER;
 function headerImage() {
   if (HEADER !== undefined) return HEADER;
@@ -221,7 +222,14 @@ function renderChallanHtml(ch, { stamp = null } = {}) {
   .reason .note { font-style: italic; font-size: 10.5px; margin-top: 4px; }
   .sign { margin-top: 14px; }
   .sign td { border: 1px solid #222; vertical-align: top; padding: 6px 8px; width: 50%; height: 108px; }
-  .stamp { height: 52px; display: block; margin: 2px auto; }
+  /* The stamp (owner, 31 Dec 2026): never a clean copy — the server writes
+     this challan's number and date across it. On screen it is blurred and
+     cannot be right-clicked or dragged; it is sharp only on paper / PDF. */
+  .stampbox { position: relative; display: block; width: max-content; margin: 2px auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .stampbox .shield { position: absolute; inset: 0; }
+  .stamp { height: 56px; display: block; pointer-events: none; }
+  .onscreen { display: none; }
+  @media screen { .stamp { filter: blur(3.5px); opacity: .55; } .onscreen { display: block; font-size: 9.5px; color: #555; font-weight: normal; } }
   .blank { color: #555; }
   .void { position: absolute; top: 330px; left: 0; right: 0; text-align: center; font-size: 92px; font-weight: 900;
     color: rgba(200,0,0,.18); transform: rotate(-24deg); letter-spacing: 8px; pointer-events: none; }
@@ -259,10 +267,16 @@ function renderChallanHtml(ch, { stamp = null } = {}) {
   <table class="sign"><tr>
     <td>Received the above goods in good condition.<br><br><br><b>Receiver's Signature &amp; Stamp</b><br>Date : ____________</td>
     <td class="c"><b>For ${esc(CONSIGNOR.name)}</b>
-      ${img.stamp && !cancelled ? `<img class="stamp" src="data:${esc(img.stamp.mime)};base64,${img.stamp.b64}" alt="">` : '<div style="height:56px"></div>'}
+      ${img.stamp && !cancelled ? `<div class="stampbox"><img class="stamp" src="data:${esc(img.stamp.mime)};base64,${img.stamp.b64}" alt="" draggable="false"><div class="shield"></div></div>
+      <div class="onscreen">The stamp prints sharp on paper / Save as PDF only.</div>` : '<div style="height:60px"></div>'}
       <b>Authorised Signatory</b></td>
   </tr></table>
-</div></body></html>`;
+</div>
+<script>
+  document.addEventListener('contextmenu', function (e) { if (e.target.closest && e.target.closest('.stampbox')) e.preventDefault(); });
+  document.addEventListener('dragstart', function (e) { if (e.target.closest && e.target.closest('.stampbox')) e.preventDefault(); });
+</script>
+</body></html>`;
 }
 
 // ── "Tell Claude the details" ────────────────────────────────────────────────
