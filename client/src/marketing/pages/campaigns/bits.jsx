@@ -109,17 +109,23 @@ export function CountGrid({ items, cols = 3, className }) {
   );
 }
 
-/** "On this page" links that scroll to a section. links: [{ id, label, count?, tone? }]. */
+/**
+ * "On this page" links that scroll to a section. links: [{ id, label, count?, tone?, badge?, onGo? }]
+ * badge: a short red word instead of a count (e.g. "Paused"). onGo runs before the scroll.
+ */
 export function JumpLinks({ links, className }) {
   return (
     <nav aria-label="On this page" className={cx('flex flex-wrap items-center gap-2', className)}>
       <span className="text-sm font-semibold text-slate-500">Jump to:</span>
       {links.map((l) => (
         <a key={l.id} href={`#${l.id}`}
-          onClick={(e) => { e.preventDefault(); scrollToId(l.id); }}
+          onClick={(e) => { e.preventDefault(); l.onGo?.(); scrollToId(l.id); }}
           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-white px-3 text-[15px] font-medium text-navy-700 ring-1 ring-inset ring-slate-200 hover:bg-navy-50 hover:ring-navy-200">
           {l.label}
-          {l.count !== undefined && l.count !== null && (
+          {l.badge && (
+            <span className="rounded-full bg-accent px-2 text-[13px] font-semibold leading-5 text-white">{l.badge}</span>
+          )}
+          {!l.badge && l.count !== undefined && l.count !== null && (
             <span className={cx('tabular rounded-full px-2 text-[13px] leading-5',
               l.tone === 'accent' && l.count > 0 ? 'bg-accent text-white' : 'bg-slate-100 text-slate-600')}>
               {fmtNum(l.count, { fallback: '–' })}

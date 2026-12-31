@@ -2,10 +2,13 @@
 
 Some figures for the `/marketing` dashboard exist only as files on Vama's Mac: agent state and logs, SEO snapshots, and the Claude app's list of scheduled tasks. A Mac script copies a summary of them into the production table `marketing_snapshots` every 30 minutes (launchd).
 
+> **31 Dec 2026:** the launchd job is not loaded yet (`launchctl list` shows only `com.phe.backup*`), so the snapshots change only when someone runs the script. The amber "may be old" note will show after 3 hours.
+
 - **Script:** `/Users/vamashah/Desktop/Clients - AHM/phe-claude-code/scripts/marketing/push_snapshot.cjs`
   - `node push_snapshot.cjs` writes to the live database.
   - `node push_snapshot.cjs --dry` prints each key's size and a sample, and writes nothing.
   - `node push_snapshot.cjs --dry --show=<key>` prints one key in full, and writes nothing.
+  - Tests only: `PUSH_TEST_OUTREACH=<a copy of data/outreach> PUSH_FAKE_NOW=<ISO> node push_snapshot.cjs --dry --show=<key>` reads the copy and uses that clock. Both are ignored without `--dry`.
 - **Table:**
   ```sql
   marketing_snapshots (
@@ -16,7 +19,11 @@ Some figures for the `/marketing` dashboard exist only as files on Vama's Mac: a
   ```
   - Row level security is ON with no policies, like every other app table.
   - The server connects as the table owner (`postgres`), so its reads work. Supabase's anon and authenticated REST roles see nothing.
-- **API:** `GET /api/marketing/snapshots` returns `{ items: { [key]: { data, updated_at } } }`. The client reads it with `useSnapshots()`.
+- **API:**
+  - `GET /api/marketing/snapshots` returns `{ items: { [key]: { data, updated_at } }, on_demand: { [key]: { updated_at, stored_bytes } } }`. The client reads it with `useSnapshots()`, which also returns `onDemand`.
+  - The two big keys, `kk_star_messages` and `gmail_messages` (every campaign text), are **not** in `items`. `on_demand` says when each was last pushed, without its data.
+  - `GET /api/marketing/snapshots/:key` returns one key, big ones included: `{ key, data, updated_at }`, or 404 `{ error }` when it doesn't exist yet. Answers over 32 KB are gzipped (`kk_star_messages` is about 500 KB of JSON, about 27 KB on the wire). Owner only, like every marketing route.
+  - The client fetches one key with `useSnapshotKey(key)` → `{ data, updated_at, loading, error, reload }`. It is fetched once, cached per key, and fetched again when the tab comes back into view after 15 minutes, or on `reload()`. Use it only on the screen that shows the texts.
 - **Freshness:** `updated_at` is set on every push. If it is more than 3 hours old, show in amber: "Your Mac may be asleep, so these figures may be old." Every key is pushed on each run, so `meta.data.pushed_at` is the same moment, give or take a few seconds.
 - **Errors:** if a source file can't be read, that key's data is `{ "error": "<message>" }` and the other keys are still written. Always check `data.error` first, and show "not available yet" when it is set.
 - **Privacy:**
@@ -24,12 +31,13 @@ Some figures for the `/marketing` dashboard exist only as files on Vama's Mac: a
     - `kk_star.calls[].phone`, because she needs it to call;
     - `enquiries.entries[].gmailUrl`, a link that opens the thread in her own Gmail (it contains her own address as `authuser`).
   - Free-text fields have any email replaced by `(email hidden)` and any phone number by `(number hidden)`.
+  - Message texts (`kk_star_messages`) get the same scrub. On 31 Dec no text needed it (`scrubbed_texts: 0`); only two hold reasons had a number hidden.
 - **Times:** fields named `*_at` / `at` are ISO-8601 timestamps. Many carry `+05:30` (IST) or `Z` (UTC); parse them with `new Date()`. Some agent-written fields are bare IST strings like `"2026-12-31 12:06"` or plain dates `"2026-12-31"`; this is noted beside each one. Plain `YYYY-MM-DD` dates are IST calendar days.
 - **Words for the UI:**
   - "list" = the app's segment. The snapshot keeps the slug in `list` and gives a friendly `name` where it is useful.
   - "touch" = one planned message (an email or a WhatsApp) in a campaign's sequence.
 
-Keys: `meta`, `agents`, `kk_star`, `gmail`, `enquiries`, `replies`, `wa_replies`, `seo`, `blog`, `social`, `tenders`, `switches`.
+Keys: `meta`, `agents`, `kk_star`, `kk_star_messages` (on demand), `wa_today`, `gmail`, `gmail_messages` (on demand), `enquiries`, `replies`, `wa_replies`, `seo`, `blog`, `social`, `tenders`, `switches`.
 
 All examples below are made up. They show shape only.
 
@@ -233,6 +241,265 @@ type Reply = { date: "YYYY-MM-DD" | null, company: string, list: string | null, 
   "last_7_days": { "from": "2026-12-25", "to": "2026-12-31", "...": "same shape as today" },
   "hold_lists": [{ "list": "pharma", "name": "Pharma OEMs" }, { "list": "oman", "name": "Oman (Gulf)" }],
   "retired_lists": [{ "list": "khadya-khurak-stall-star", "name": "Khadya Khurak 2026 · Met at stall ★" }], "lists_error": null }
+```
+
+---
+
+## kk_star_messages (on demand)
+
+Every stall ★ message, per person and channel: the exact text, the photo, and where it stands (sent, scheduled, drafted, still to come, or stopped and why). About 500 KB, so it is **not** in `GET /snapshots`: fetch it with `useSnapshotKey('kk_star_messages')`. Read-only: show no send, schedule or "mark sent" buttons. Copying a text is fine.
+
+```ts
+type State = "sent" | "scheduled" | "drafted" | "planned" | "skipped" | "stopped" | "held";
+type Email = {
+  subject: string | null,
+  body_text: string,                 // plain text from the email's HTML: paragraphs split by "\n\n", links written out
+  bold: string[],                    // the phrases the email shows in bold (to highlight inside body_text)
+  photo: string | null,              // attached photo's file name; label + "ready" in photos[file]
+  state: State,
+  at?: string | null,                // sent: ISO sentAt · scheduled: ISO +05:30 send time · drafted: "YYYY-MM-DD" made
+                                     // planned: "YYYY-MM-DD" (see at_kind) · stopped: when the person was stopped (ISO or date)
+  at_kind?: "day" | "estimate" | "window",   // planned only
+  why?: string,                      // stopped / held / skipped reason, or why a planned one has no day
+  waits_for?: Array<keyof waits_for_text>,   // planned only
+  confirm_pending?: true,            // scheduled time has passed but the agent hasn't seen it in Sent yet
+  gmail_draft?: { scheduled_for: string | null /* ISO */, made: string | null }   // stopped/held person whose draft is still in Gmail
+};
+type WhatsApp = {
+  text: string,                      // keeps WhatsApp's own *bold* stars and "•" bullets
+  photo: string | null,              // sent with the text as its caption; null = text only (touch 5 outside Gujarat)
+  exact: boolean,                    // true: exactly what the helper would send today · false: already sent (stored text)
+  state: Exclude<State, "scheduled" | "drafted">,
+  at?, at_kind?, why?, waits_for?    // as for Email
+};
+{
+  version: 1, name: string, today: "YYYY-MM-DD",
+  limits: { email_new_per_day, email_total_per_day, wa_new_per_day, wa_per_sitting, wa_gap_sec },
+  quiet_days: string[], no_sundays: true, flyer_ready: boolean, visit_days: string | null, visit_days_confirmed: boolean,
+  wa_paused: boolean,                // kk_star_wa_off.json present (details in wa_today.paused)
+  waits_for_text: { [code: string]: string },        // plain words for every waits_for code
+  touches: Array<{
+    key: "t1" | "t3" | "t4" | "t5" | "t6" | "t7",    // there is no touch 2
+    label: string, channels: Array<"email" | "wa">, who: string,
+    window: { from, to, days: Array<{ date, max?: number, leftover?: true }>, uttarayan_days?: string[] /* t4 */ } | null,
+    photo: string | null,            // t5: the factory photo (Gujarat only) · t6: the flyer · t7: the same photo for all · else null
+    photo_note: string, template_note: string,       // plain lines for the screen
+    counts: { email?: { [state]: number }, wa?: { [state]: number } }   // every row, held and stopped included
+  }>,
+  photos: { [file: string]: { label: string, ready: boolean } },        // ready = the file exists on the Mac (the flyer: false)
+  sent_by_day:      { ["YYYY-MM-DD"]: { email: number, wa: number } },  // IST day of each send
+  scheduled_by_day: { ["YYYY-MM-DD"]: number },                          // emails scheduled in Gmail, not yet seen in Sent
+  planned_by_day:   { ["YYYY-MM-DD"]: { email: number, wa: number } },  // planned items with a day or an estimate, today on
+  next: {
+    overdue: { email: number, wa: number },          // planned for a day before today and not sent yet
+    scheduled: Array<{ date, email }>,               // next 5 days with scheduled emails
+    planned: Array<{ date, email, wa }>              // next 5 days with planned items
+  },
+  drafts_left_in_gmail_for_stopped_or_held: Array<{ row, company, touch, state: "stopped" | "held", scheduled_for: string | null }>,
+  rows: Array<{
+    row: number,                     // the row number in kk_star.json
+    prospect_id: number | null,      // the app's prospects.id (list khadya-khurak-stall-star); null when kept out
+    in_app: "yes" | "kept_out" | "elsewhere" | "not_yet",   // kept_out = existing customers, suppliers, service firms, heater makers
+    company: string,                 // as written in the visitor book / card (may be a brand)
+    company_in_greeting: string | null,   // the tidied name the helper now puts in the WhatsApp greeting (touches 1 and 5)
+    person: string | null, tier: "A" | "B" | "C" | "X" | null, city: string | null, gujarat: boolean,
+    status: "active" | "stopped", hold: boolean, hold_reason: string | null,
+    stop_reason: string | null, stopped_at: string | null,
+    has_email: boolean, has_mobile: boolean, not_on_whatsapp: boolean,
+    touches: { [key in "t1"|"t3"|"t4"|"t5"|"t6"|"t7"]?: { day?: "YYYY-MM-DD" /* t1 */, email: Email | null, wa: WhatsApp | null } }
+  }>,                                // sorted by tier, then row; rows with nothing to send have touches {}
+  scrubbed_texts: number,            // texts that had an email or phone hidden (0 on 31 Dec)
+  warnings: string[]                 // kk_star.cjs changed since this was written: check the copy
+}
+```
+
+- **Which touches a row has:**
+  - t1: Tier A (email only when they have an address; 38 WhatsApps, 26 emails).
+  - t3: Tier B and C with an email.
+  - t4: Tier B with a mobile.
+  - t5: Tier A.
+  - t6 and t7: everyone with an email address, held and stopped people included (shown as held / stopped).
+- **How each state is worked out**, first match wins:
+  1. `sent`: the state file has a send time.
+  2. `held`: the person is held (`hold_reason`).
+  3. `stopped`: the person is stopped (`stop_reason`, `at` = when).
+  4. `skipped`: this message was skipped (`why`), or a WhatsApp with no number ("No WhatsApp number").
+  5. `scheduled` (email only): a Gmail draft with a recorded send time.
+  6. `drafted` (email only): a Gmail draft with no recorded send time. It is waiting in Gmail → Drafts, or the agent scheduled it in Gmail without recording the time (the agent has schedule-sent each new batch since 31 Dec; the state file has no field for that). Say "made, not seen in Sent yet".
+  7. `planned`: everything else.
+- **Dates of planned items (`at_kind`):**
+  - `day`: touch 1's own day. A day before today means it is overdue.
+  - `estimate`: worked out from the queue order and the plan's daily limits, from today on. Touch 4: 20 a day on its days, in the helper's order. Touches 6 and 7: the caps on their days, Tier A first, then by row (the same order as the helper). An estimate changes when people stop. `at: null` with `why` = no day left: at 13:30 on 31 Dec, 109 people still in the campaign have an email address, but touch 6's days hold 90 and touch 7's hold 80, so 19 and 29 people have no day yet.
+  - `window`: the first day of the touch's window, from today on. Used for touch 5 and undrafted touch 3. These are **not** counted in `planned_by_day`.
+- **Texts:**
+  - Emails that are sent, scheduled or drafted show what was drafted. Planned emails show what would be drafted today.
+  - Gmail adds her signature under every email; it is not in `body_text`.
+  - WhatsApp texts with `exact: true` are exactly what the helper would send today: touch 1's New Year line swap from 1 Jan, the company name in the greeting, the Uttarayan line for Gujarat rows on 11–13 Jan, and touch 5 filled from the template. They change by themselves as the days pass.
+  - Sent WhatsApps (`exact: false`) show the stored text for their send day. The exact greeting that went out isn't recorded (on 31 Dec one went out with the card's brand name instead of the company name).
+  - Checked on 31 Dec against the helper's own functions on copies of the state: every touch-1, touch-4 and touch-5 WhatsApp, and touch 1, 6 and 7 emails, matched word for word (981 checks).
+- **Needs her (show in red):**
+  - `drafts_left_in_gmail_for_stopped_or_held`: a stopped or held person whose Gmail draft or scheduled email is still there. At 13:30 on 31 Dec there were two: a bounced address with a touch-3 email scheduled for 10:30 that day, and a person held in the number recheck whose touch-1 draft (made 31 Dec) is still in Gmail.
+  - `next.overdue.wa`: touch-1 WhatsApps past their day.
+  - `wa_paused`.
+
+```json
+{ "version": 1, "name": "Khadya Khurak 2026 · Met at stall ★", "today": "2026-12-31",
+  "limits": { "email_new_per_day": 20, "email_total_per_day": 40, "wa_new_per_day": 20, "wa_per_sitting": 10, "wa_gap_sec": 90 },
+  "quiet_days": ["2027-01-14", "2027-01-15", "2027-01-26"], "no_sundays": true, "flyer_ready": false, "visit_days": null, "visit_days_confirmed": false,
+  "wa_paused": true,
+  "waits_for_text": { "email_first": "Waits until this person's email for this touch has gone", "visit_days": "Waits for you to confirm the factory-visit days" },
+  "touches": [{ "key": "t4", "label": "Touch 4: WhatsApp with photo", "channels": ["wa"], "who": "Tier B with a mobile",
+                "window": { "from": "2027-01-11", "to": "2027-01-19", "days": [{ "date": "2027-01-11" }], "uttarayan_days": ["2027-01-11"] },
+                "photo": null, "photo_note": "A product photo picked for each person (see each row).", "template_note": "Written for each person: …",
+                "counts": { "wa": { "planned": 69, "held": 2, "stopped": 7 } } }],
+  "photos": { "05 Example finned heater.jpg": { "label": "Example finned heater", "ready": true }, "PHE-kk-star-flyer.jpg": { "label": "PHE-kk-star-flyer", "ready": false } },
+  "sent_by_day": { "2026-12-30": { "email": 21, "wa": 0 } }, "scheduled_by_day": { "2027-01-04": 20 },
+  "planned_by_day": { "2027-01-11": { "email": 0, "wa": 20 } },
+  "next": { "overdue": { "email": 0, "wa": 18 }, "scheduled": [{ "date": "2027-01-04", "email": 20 }], "planned": [{ "date": "2027-01-11", "email": 0, "wa": 20 }] },
+  "drafts_left_in_gmail_for_stopped_or_held": [{ "row": 300, "company": "Example Machines", "touch": "t3", "state": "stopped", "scheduled_for": "2026-12-31T10:30:00+05:30" }],
+  "rows": [{ "row": 12, "prospect_id": 1500, "in_app": "yes", "company": "Example Brand (Example Industries)", "company_in_greeting": "Example Industries",
+             "person": "A. Sample", "tier": "A", "city": null, "gujarat": true, "status": "active", "hold": false, "hold_reason": null,
+             "stop_reason": null, "stopped_at": null, "has_email": true, "has_mobile": true, "not_on_whatsapp": false,
+             "touches": {
+               "t1": { "day": "2026-12-31",
+                       "email": { "subject": "Good to meet you at Khadya Khurak", "body_text": "Hello Aji,\n\nThank you for visiting …",
+                                  "bold": ["to your drawing", "6-month guarantee"], "photo": "05 Example finned heater.jpg", "state": "drafted", "at": "2026-12-31" },
+                       "wa": { "text": "Namaste Aji (Example Industries),\n\nVama here from *Peena Heat Elements* …", "photo": "05 Example finned heater.jpg",
+                               "exact": true, "state": "planned", "at": "2026-12-31", "at_kind": "day", "waits_for": ["email_first"] } },
+               "t5": { "email": null, "wa": { "text": "Namaste Aji (Example Industries),\n\nWould you like to see …", "photo": "01 Example factory photo.jpg",
+                                              "exact": true, "state": "planned", "at": "2027-01-11", "at_kind": "window", "waits_for": ["t1_wa_first", "visit_days"] } },
+               "t6": { "email": { "subject": "Re: Good to meet you at Khadya Khurak", "body_text": "Hello Aji,\n\nThank you again …", "bold": ["Stall 254"],
+                                  "photo": "PHE-kk-star-flyer.jpg", "state": "planned", "at": "2027-01-21", "at_kind": "estimate", "waits_for": ["flyer", "first_email_first"] }, "wa": null } } }],
+  "scrubbed_texts": 0, "warnings": [] }
+```
+
+---
+
+## wa_today
+
+Today's stall ★ WhatsApp against the limits, and whether campaign WhatsApp may go at all. Counted exactly like `waNext()` in `kk_star.cjs`.
+
+```ts
+{
+  date: "YYYY-MM-DD", now: string /* ISO */,
+  sitting: "morning" | "afternoon", sitting_rule: string,   // morning = before 14:30 IST
+  new_chats_today: number,           // touch 1 and 4 WhatsApps sent today (the 20-a-day limit)
+  per_sitting_now: number,           // WhatsApps of any touch sent in the current sitting (the 10-a-sitting limit)
+  sent_today_total: number,
+  limit_new_per_day: number | null, limit_per_sitting: number | null, gap_seconds: number | null,
+  sent_today: Array<{ row, company, touch, at /* ISO */, sitting: "morning" | "afternoon", counts_as_new: boolean }>,   // oldest first
+  paused: { on: boolean, since: string | null, why: string | null, file: "data/outreach/kk_star_wa_off.json" },
+  stop_until: { since, until, why, active: boolean } | null,     // the 48-hour stop after a warning sign (kk_star_wa_stop.json)
+  sunday: boolean, quiet_day: boolean,
+  helper: { code: "stopped_48h" | "paused" | "sunday" | "quiet_day" | "sitting_full" | "wait_gap"
+                | "t5_waits_visit_days" | "day_full" | "nothing_due" | "can_send",
+            reason: string },        // the helper's answer right now, in plain words, checked in waNext()'s order
+  can_send_now: boolean,             // can_send and it is 12:00 IST or later
+  next_allowed: { at: string | null /* ISO */, why: string },    // at null = no time can be given (paused, waiting for you…)
+  next_up: { count: number,          // messages the helper would offer now if WhatsApp were on (the day limit applied)
+             items: Array<{ row, company, company_in_greeting: string | null, touch, photo: string | null }> },   // first 20, in order
+  waiting_for_email_send: Array<{ row, company, touch: "t1" | "t4",
+                                  email: "in Gmail Drafts" | "scheduled" | "not drafted yet" | "sent", email_scheduled_for: string | null }>,
+  t5_waiting_for_visit_days: number,
+  cold_lists_paused: { on: boolean, since: string | null } | null,   // wa_paused.json: cold lists, stopped since 16 Nov 2026
+  notes: string[]                    // e.g. "No sittings 2–8 Jan 2027: the team is in Israel."
+}
+```
+
+- **Counting is the helper's own:**
+  - A send counts for today when its `sentAt` starts with today's date. `sentAt` is UTC, so a send after 00:00 IST but before 05:30 IST would count for the day before; sittings never run then.
+  - Its sitting is its UTC hour + 5.5 (minutes ignored) before or after 14:30.
+  - Touch 5 counts in the sitting but not in the 20 new chats.
+- **`next_allowed`:**
+  - Sittings start only after that day's Gmail outreach run, about 12:00 (KK_STAR_AGENT.md).
+  - Paused: `at` is null; WhatsApp goes back on only on her word.
+  - The helper doesn't know about the Israel trip, so read `notes` too.
+- **`waiting_for_email_send`:** `"in Gmail Drafts"` means a draft with no recorded send time. The agent may have scheduled it in Gmail (see `kk_star_messages`, state `drafted`).
+
+```json
+{ "date": "2026-12-31", "now": "2026-12-31T07:55:00.000Z", "sitting": "morning", "sitting_rule": "morning = before 14:30 IST, afternoon = from 14:30",
+  "new_chats_today": 2, "per_sitting_now": 2, "sent_today_total": 2, "limit_new_per_day": 20, "limit_per_sitting": 10, "gap_seconds": 90,
+  "sent_today": [{ "row": 4, "company": "Example Industries", "touch": "t1", "at": "2026-12-31T06:37:53.911Z", "sitting": "morning", "counts_as_new": true }],
+  "paused": { "on": true, "since": "2026-12-31T12:18:18+05:30", "why": "Vama, 31 Dec: pause and recheck all the numbers (…).", "file": "data/outreach/kk_star_wa_off.json" },
+  "stop_until": null, "sunday": false, "quiet_day": false,
+  "helper": { "code": "paused", "reason": "Campaign WhatsApp is paused (since 2026-12-31T12:18:18+05:30): …" },
+  "can_send_now": false, "next_allowed": { "at": null, "why": "Only when you say so: the pause file is removed on your word." },
+  "next_up": { "count": 24, "items": [{ "row": 72, "company": "Example Engineering", "company_in_greeting": "Example Engineering", "touch": "t1", "photo": "05 Example finned heater.jpg" }] },
+  "waiting_for_email_send": [{ "row": 5, "company": "Example Kitchen", "touch": "t1", "email": "in Gmail Drafts", "email_scheduled_for": null }],
+  "t5_waiting_for_visit_days": 0, "cold_lists_paused": { "on": true, "since": "2026-11-16 17:00 IST" },
+  "notes": ["No sittings 2–8 Jan 2027: the team is in Israel (KK_STAR_AGENT.md)."] }
+```
+
+---
+
+## gmail_messages (on demand)
+
+The one-to-one Gmail outreach list by list and step by step: each list's steps, and each person's emails with their subjects and where they stand. About 125 KB: fetch it with `useSnapshotKey('gmail_messages')`.
+
+```ts
+{
+  version: 1, today: "YYYY-MM-DD", started: "YYYY-MM-DD" | null,
+  rules: { new_per_day: number | null, max_total_per_day: number | null, steps_days: number[] /* [0,3,7,14,21] */,
+           weekdays_only: true, note: string | null },
+  hold_lists: Array<{ list, name }>, retired_lists: Array<{ list, name }>,   // from pick.cjs HOLD / RETIRED
+  bodies_available: false,           // only subjects are kept: show "not available yet" for an email's text
+  bodies_note: string,
+  drafts_waiting: number,            // drafts made for active people, not seen in Sent
+  sent_by_day: { ["YYYY-MM-DD"]: number },           // IST day, every list
+  lists: Array<{
+    list: string, name: string,
+    state: "active" | "hold" | "retired", why: string,
+    in_app: boolean,                 // false: the list was removed from the app on 29 Dec 2026, so prospect_id opens nothing
+    plan: { kind: "sequence" | "israel" | "expo", name: string, note: string,
+            steps: Array<{ key: string /* g1…g5, or the app campaign touch key */, what: string,
+                           day: number | null /* days after email 1 was sent */, date: "YYYY-MM-DD" | null /* expo touch date */ }> } | null,
+    plan_note: string | null,        // when plan is null (nobody on this list has had an email from this agent)
+    counts: { people, active, stopped, emails_sent, drafts_waiting },
+    sent_by_day: { ["YYYY-MM-DD"]: number },
+    people: Array<{
+      prospect_id: number, company: string, list: string, status: "active" | "stopped",
+      steps: Array<
+        | { n: number, key: string, subject: string, state: "sent" | "drafted",
+            at: string /* sent: ISO · drafted: "YYYY-MM-DD" made */, made: "YYYY-MM-DD" | null,
+            thread: boolean /* has a Gmail thread */, link: string | null /* the one link the email carries */ }
+        | { n: number, key: string | null, what: string, subject: null, state: "waiting",
+            at: "YYYY-MM-DD" | null /* due day, when it can be worked out */, held: boolean, why: string }   // the next one, last
+      >,
+      stopped: { reason: string, at: "YYYY-MM-DD" | null } | null
+    }>                               // active first, then by company
+  }>                                 // active, then hold, then retired lists; bigger lists first
+}
+```
+
+- **Steps:** a sent or drafted step's `key` matches `plan.steps[].key`, which gives its plain description (`what`).
+  - Generic lists: g1 to g5 on days 0, 3, 7, 14 and 21 after email 1 was sent.
+  - Israel: its own five meeting-request steps.
+  - Expo lists (PharmaTech and the two Khadya Khurak lists): email 1, sometimes the old day-3 email, then the app campaign's dated touches. Those texts are in the app's list campaign (`client/src/marketing/campaigns/listCampaigns.js`, the same touch keys).
+- **The `waiting` step** is the next email, when there is one:
+  - `held: true` on every list on hold (all of them since 29 Dec 2026): "On hold until you approve a new campaign for this list."
+  - A list's new campaign replaces the old steps, so a held step has no date.
+- **Email texts aren't stored:** only subjects. Show "not available yet" for the text, with `bodies_note`.
+- **Old campaigns:** the paused campaigns' texts are the app's list campaigns. This key is their send history.
+
+```json
+{ "version": 1, "today": "2026-12-31", "started": "2026-11-14",
+  "rules": { "new_per_day": 20, "max_total_per_day": 40, "steps_days": [0, 3, 7, 14, 21], "weekdays_only": true, "note": "1:1 Gmail drafts …" },
+  "hold_lists": [{ "list": "zambia", "name": "Zambia" }], "retired_lists": [{ "list": "khadya-khurak-exhibitors", "name": "Khadya Khurak 2026 · Exhibitors" }],
+  "bodies_available": false, "bodies_note": "Only each email's subject is kept on the Mac. The email text itself is in your Gmail (Sent or Drafts).",
+  "drafts_waiting": 0, "sent_by_day": { "2026-11-16": 23 },
+  "lists": [{ "list": "zambia", "name": "Zambia", "state": "hold", "why": "On hold since 29 Dec 2026, until you approve a new campaign for this list. …",
+              "in_app": true,
+              "plan": { "kind": "sequence", "name": "Zambia", "note": "Each email is written for the person …",
+                        "steps": [{ "key": "g1", "what": "Email 1: what they build, who we are, …", "day": 0, "date": null },
+                                  { "key": "g2", "what": "Email 2 (day 3): a gentle nudge in the same thread; …", "day": 3, "date": null }] },
+              "plan_note": null,
+              "counts": { "people": 2, "active": 2, "stopped": 0, "emails_sent": 2, "drafts_waiting": 0 }, "sent_by_day": { "2026-11-16": 2 },
+              "people": [{ "prospect_id": 1132, "company": "Example Ovens Ltd", "list": "zambia", "status": "active",
+                           "steps": [{ "n": 1, "key": "g1", "subject": "Oven elements for your workshop", "state": "sent", "at": "2026-11-16T06:14:31Z",
+                                       "made": "2026-11-14", "thread": true, "link": null },
+                                     { "n": 2, "key": "g2", "what": "Email 2 (day 3): a gentle nudge …", "subject": null, "state": "waiting",
+                                       "at": null, "held": true, "why": "On hold until you approve a new campaign for this list." }],
+                           "stopped": null }] }] }
 ```
 
 ---

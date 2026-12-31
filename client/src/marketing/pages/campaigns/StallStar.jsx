@@ -1,5 +1,8 @@
 // The stall ★ campaign (Khadya Khurak 2026, people met at Stall 254): the only campaign running.
-// Read-only. The agents send it; this view shows where it stands, who to call and who stopped.
+// Read-only. The agents send it; this view shows where it stands, today's WhatsApps against the
+// limits, every message word for word (per touch and per person), what went out each day and what
+// goes next, who to call and who stopped. The message texts load only when she opens a part that
+// shows them (useStallMessages).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, CalendarCheck, Megaphone } from 'lucide-react';
 import { Callout, Card, Freshness, Pill, Section, Stat, StatGrid, fmtDate, fmtNum, istToday, plural, useNow } from '../../ui';
@@ -7,6 +10,11 @@ import { TOUCH_EXPLAINED } from '../../labels';
 import { JumpLinks, More, scrollToId, useSetParams } from './bits';
 import Timeline from './Timeline';
 import PeopleTable from './PeopleTable';
+import WaToday, { WA_TODAY_INFO } from './WaToday';
+import StallMessages, { MessagesGate } from './Messages';
+import SentEachDay from './SentEachDay';
+import PersonDrawer from './PersonDrawer';
+import useStallMessages from './useStallMessages';
 import { Activity, CallList, NeedsYou, StopsCard, TierBreakdown, WaitingForEmail, WhatsAppCard } from './StallParts';
 import {
   STALL_TOUCH_ORDER, STALL_TOUCH_SHORT, TIERS, TIER_ORDER, companyIndex, fmtDay, fmtWindow, snapData, touchState, touchTitle, touchWhat,
@@ -80,6 +88,19 @@ export default function StallStar({ items, peopleApi }) {
   const [highlight, setHighlight] = useState(null);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
+  const wa = snapData(items.wa_today);
+
+  // Message texts: loaded only once she opens a part that shows them.
+  const msgs = useStallMessages();
+  const [person, setPerson] = useState(null);          // { row } or { pid, company }: the open "Messages to …" drawer
+  const [readTouch, setReadTouch] = useState(null);    // scroll to this touch's texts once they are on screen
+  const openPerson = (target) => { msgs.open(); setPerson(target); };
+  const goRead = (k) => { msgs.open(); setReadTouch(k); };
+  useEffect(() => {
+    if (!readTouch || !msgs.data) return;
+    scrollToId(`msg-${readTouch}`);
+    setReadTouch(null);
+  }, [readTouch, msgs.data]);
 
   const touches = useMemo(() => [...(kk?.touches || [])].sort((a, b) => touchIdx(a.touch) - touchIdx(b.touch)), [kk]);
   const people = peopleApi.data?.people;
@@ -117,13 +138,22 @@ export default function StallStar({ items, peopleApi }) {
   const needs = useMemo(() => {
     if (!kk) return [];
     const out = [];
-    const waStopped = kk.wa_stop?.whatsapp_stopped;
+    const waStopped = kk.wa_stop?.whatsapp_stopped || wa?.paused?.on || wa?.stop_until?.active;
     if (waStopped) {
-      const s = kk.wa_stop.switched_off || kk.wa_stop.stopped_48h;
+      const s = kk.wa_stop?.switched_off || kk.wa_stop?.stopped_48h || (wa?.paused?.on ? wa.paused : wa?.stop_until);
       out.push({
-        key: 'wa', tone: 'accent', title: 'Stall ★ WhatsApp is stopped',
-        body: s?.why || 'No stall ★ WhatsApp goes out until this clears.',
-        action: { label: 'See why', onClick: () => scrollToId('whatsapp') },
+        key: 'wa', tone: 'accent', title: wa?.paused?.on ? 'Campaign WhatsApp is paused' : 'Stall ★ WhatsApp is stopped',
+        body: `${s?.why || 'No stall ★ WhatsApp goes out until this clears.'} It restarts only when you say so in a chat.`,
+        action: { label: 'See WhatsApp today', onClick: () => scrollToId('wa-today') },
+      });
+    }
+    const left = msgs.data?.drafts_left_in_gmail_for_stopped_or_held || [];
+    if (left.length) {
+      out.push({
+        key: 'left', tone: 'accent',
+        title: `${plural(left.length, 'email is', 'emails are')} still in your Gmail for someone who stopped or is held`,
+        body: `${joinWords(left.map((d) => d.company))}. If it should not go, remove it in Gmail.`,
+        action: { label: 'See which', onClick: () => scrollToId('whats-next') },
       });
     }
     const drafts = touches.filter((t) => t.email?.waiting_in_drafts > 0);
@@ -175,7 +205,7 @@ export default function StallStar({ items, peopleApi }) {
       });
     }
     return out;
-  }, [kk, touches, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kk, touches, today, wa, msgs.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goingNow = touches.filter((t) => touchState(t, today).key === 'now');
   const next = touches.filter((t) => touchState(t, today).key === 'upcoming');
@@ -233,14 +263,23 @@ export default function StallStar({ items, peopleApi }) {
       </section>
 
       <JumpLinks links={[
+        { id: 'wa-today', label: 'WhatsApp today', badge: wa?.paused?.on ? 'Paused' : wa?.stop_until?.active ? 'Stopped' : undefined },
         { id: 'needs-you', label: 'Needs you', count: needs.length, tone: 'accent' },
         { id: 'timeline', label: 'Timeline' },
+        { id: 'messages', label: 'The messages', onGo: msgs.open },
+        { id: 'sent-each-day', label: 'Sent each day', onGo: msgs.open },
         { id: 'tiers', label: 'Who is in it' },
         { id: 'calls', label: 'People to call', count: callsCount, tone: 'accent' },
         { id: 'stopped', label: 'Stopped and why', count: stopsCount },
-        { id: 'whatsapp', label: 'WhatsApp' },
+        { id: 'whatsapp', label: 'WhatsApp switch' },
         { id: 'people', label: 'Everyone on the list', count: peopleApi.data?.total },
       ]} />
+
+      <Section id="wa-today" title="WhatsApp today"
+        what="Stall ★ WhatsApps sent today against the limits (10 at a sitting, 20 new chats a day), and whether they may go at all."
+        info={WA_TODAY_INFO}>
+        <WaToday item={items.wa_today} today={today} />
+      </Section>
 
       {kk && (
         <>
@@ -254,13 +293,34 @@ export default function StallStar({ items, peopleApi }) {
             {touches.length ? (
               <Timeline touches={touches} today={today} quietDays={kk.quiet_days} noSundays={kk.no_sundays}
                 highlighted={highlight} onPick={pickTouch} peopleByTouch={peopleByTouch}
-                onSeePeople={(k) => seePeople({ touch: k, show: '', tier: '' })} />
+                onSeePeople={(k) => seePeople({ touch: k, show: '', tier: '' })} onRead={goRead} />
             ) : (
               <Callout tone="info" title="No touches recorded yet">The touches appear here once the campaign file lists them.</Callout>
             )}
             <Freshness at={kkItem.updated_at} className="mt-4" />
           </Section>
+        </>
+      )}
 
+      <Section id="messages" title="The messages"
+        what="What each touch says, word for word: the email's subject and text, the WhatsApp and its photo, for any person on the list."
+        info={'Each touch shows a real person\'s message first. Pick anyone under "See it for" to read their exact message. The softly marked words are the ones written for that person.'}>
+        <MessagesGate msgs={msgs}
+          what="See every email and WhatsApp in this campaign as it was written, or as it will go, for any person.">
+          {(data) => <StallMessages data={data} today={today} updatedAt={msgs.updated_at} onOpenPerson={openPerson} />}
+        </MessagesGate>
+      </Section>
+
+      <Section id="sent-each-day" title="Sent each day, and what goes next"
+        what="How many emails and WhatsApps went out each day, and what goes out on each coming day.">
+        <MessagesGate msgs={msgs} compact buttonLabel="Show the daily counts"
+          what="The counts are worked out from each person's own messages, so they open together with the messages.">
+          {(data) => <SentEachDay data={data} today={today} updatedAt={msgs.updated_at} />}
+        </MessagesGate>
+      </Section>
+
+      {kk && (
+        <>
           <div className="space-y-10">
             <Section id="tiers" title="Who is in it" what="How many people are in each tier, and how many are still getting messages. Tap a tier to see its people.">
               <TierBreakdown tiers={kk.tiers} tiersActive={kk.tiers_active}
@@ -280,7 +340,7 @@ export default function StallStar({ items, peopleApi }) {
             <Section title="Stopped and why" what="Who stopped getting messages, grouped by the reason.">
               <StopsCard stops={kk.stops} personByRow={personByRow} findLead={findLead} at={kkItem.updated_at} />
             </Section>
-            <Section title="WhatsApp" what="Whether stall ★ WhatsApps may go out, and any warning signs.">
+            <Section title="WhatsApp switch and warning signs" what="Whether stall ★ WhatsApps may go out, any warning signs this week, and the safety limits.">
               <WhatsAppCard waStop={kk.wa_stop} limits={kk.limits} warnings={weekWarnings}
                 switchRow={switchRow} coldRow={coldRow} at={kkItem.updated_at} />
             </Section>
@@ -289,11 +349,14 @@ export default function StallStar({ items, peopleApi }) {
       )}
 
       <Section id="people" title="Everyone on the stall ★ list"
-        what="Every person on the app's stall ★ list, with a tick for each message really sent. Tap a row to open the lead."
-        info="This list comes straight from the app. Filters are kept in the address, so Back and reload keep them.">
+        what="Every person on the app's stall ★ list and where each message to them stands. Tap a row to see their messages."
+        info="This list comes straight from the app. Each message's state and date come from your Mac's campaign file once the messages are open. Filters are kept in the address, so Back and reload keep them.">
         <PeopleTable data={peopleApi.data} loading={peopleApi.loading} error={peopleApi.error} reload={peopleApi.reload}
-          touchOrder={touches.length ? touches.map((t) => t.touch) : STALL_TOUCH_ORDER} snapshotSent={snapshotSent} />
+          touchOrder={touches.length ? touches.map((t) => t.touch) : STALL_TOUCH_ORDER} snapshotSent={snapshotSent}
+          msgs={msgs} onOpenPerson={openPerson} today={today} />
       </Section>
+
+      <PersonDrawer target={person} msgs={msgs} today={today} onClose={() => setPerson(null)} />
     </div>
   );
 }

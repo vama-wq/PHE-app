@@ -1,13 +1,19 @@
 // Every other list in the database (not stall ★, not Enquiries): how many people, their statuses,
 // whether a campaign is approved (gmail HOLD), and every message the app has recorded for the list.
+// Then "Older campaigns (paused)": every old list campaign with its texts step by step and how many went
+// out (./gmail/OldCampaigns.jsx). READ ONLY: no send, schedule, export or delete buttons.
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight, History, Mail, MessageCircle, Phone, Users } from 'lucide-react';
+import { BookOpenText, ChevronRight, History, Mail, MessageCircle, Phone, Users } from 'lucide-react';
 import {
-  Button, Callout, Card, Empty, ErrorBox, Freshness, Loading, Pill, Stat, StatGrid, cx, fmtDate, fmtNum, fmtRel, plural,
+  Button, Callout, Card, Empty, ErrorBox, Freshness, Loading, Pill, Section, Stat, StatGrid, cx, fmtDate, fmtNum, fmtRel, plural,
 } from '../../ui';
 import { STATUSES, channelName, segmentName, segmentSort, segmentWhat } from '../../labels';
-import { More } from './bits';
+import { useSnapshotKey } from '../../useSnapshots';
+import { JumpLinks, More, scrollToId } from './bits';
 import { ENQUIRIES, STALL, leadsUrl, listTouchName, snapData } from './util';
+import OldCampaigns from './gmail/OldCampaigns';
+import { OLD_CAMPAIGN_LISTS } from './gmail/data';
 
 const BAR_BG = {
   slate: 'bg-slate-400', gray: 'bg-slate-300', sky: 'bg-sky-500', navy: 'bg-navy', violet: 'bg-violet-500',
@@ -74,7 +80,7 @@ function PastMessages({ list }) {
   );
 }
 
-function ListCard({ list, hold, holdSince, inSequence }) {
+function ListCard({ list, hold, holdSince, inSequence, onShowCampaign }) {
   const seg = list.segment;
   return (
     <Card id={`list-${seg}`} className="scroll-mt-24" title={segmentName(seg)} what={segmentWhat(seg) || undefined}
@@ -132,13 +138,18 @@ function ListCard({ list, hold, holdSince, inSequence }) {
           </h4>
           {list.last_touch_at && <p className="text-sm text-slate-500">Last one {fmtRel(list.last_touch_at)}</p>}
           <div className="mt-1"><PastMessages list={list} /></div>
+          {onShowCampaign && (
+            <Button variant="link" size="sm" icon={BookOpenText} onClick={onShowCampaign} className="-ml-1 mt-1">
+              Read its old campaign, step by step
+            </Button>
+          )}
         </div>
       </div>
     </Card>
   );
 }
 
-export default function OtherLists({ items, listsApi }) {
+function ListsPart({ items, listsApi, onShowCampaign }) {
   const { data, loading, error, reload } = listsApi;
   const gmItem = items.gmail;
   const gm = snapData(gmItem);
@@ -185,13 +196,55 @@ export default function OtherLists({ items, listsApi }) {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {lists.map((l) => (
           <ListCard key={l.segment} list={l} hold={gm ? holdSet.has(l.segment) : null} holdSince={holdSince.get(l.segment)}
-            inSequence={activeBy[l.segment] || 0} />
+            inSequence={activeBy[l.segment] || 0}
+            onShowCampaign={OLD_CAMPAIGN_LISTS.includes(l.segment) ? () => onShowCampaign(l.segment) : undefined} />
         ))}
       </div>
       <p className="text-sm text-slate-500">
         People, statuses and past messages come straight from the app. Past messages are only the ones the app has a
         record of (old campaigns and Gmail emails).
       </p>
+    </div>
+  );
+}
+
+export default function OtherLists({ items, listsApi }) {
+  const gm = snapData(items.gmail);
+  const sw = snapData(items.switches);
+  const msgs = useSnapshotKey('gmail_messages');
+  const msgData = msgs.data && !msgs.data.error ? msgs.data : null;
+  const [openOld, setOpenOld] = useState(() => new Set());
+  const toggleOld = useCallback((code) => setOpenOld((prev) => {
+    const next = new Set(prev);
+    if (next.has(code)) next.delete(code); else next.add(code);
+    return next;
+  }), []);
+  const showOld = useCallback((code) => {
+    setOpenOld((prev) => new Set(prev).add(code));
+    scrollToId(`old-${code}`);
+  }, []);
+
+  return (
+    <div className="space-y-10">
+      <JumpLinks links={[
+        { id: 'other-lists', label: 'The lists' },
+        { id: 'old-campaigns', label: 'Older campaigns (paused)' },
+      ]} />
+
+      <Section id="other-lists" title="The other lists" what="Every list besides stall ★ and Enquiries: who is on it, where they stand, and what the app recorded.">
+        <ListsPart items={items} listsApi={listsApi} onShowCampaign={showOld} />
+      </Section>
+
+      <Section id="old-campaigns" title="Older campaigns (paused)"
+        what="Every campaign written before the stall ★ campaign: its texts step by step, and how many went out. No agent sends any of them now. Tap one to open it."
+        info="These are the list-wide texts. Each person's email had their company's name where it says company name. Nothing here sends a message.">
+        <OldCampaigns codes={OLD_CAMPAIGN_LISTS} msgs={msgData} msgsReady={!!msgData} msgsLoading={msgs.loading}
+          msgsError={!msgs.loading && !msgData ? (msgs.error || msgs.data?.error || true) : null}
+          lists={listsApi.data?.lists} listsReady={!!listsApi.data}
+          switches={sw?.switches} holdFallback={(gm?.hold_lists || []).map((h) => h.list)}
+          openSet={openOld} toggle={toggleOld} />
+        <Freshness at={msgs.updated_at} label="Gmail send record updated" className="mt-3" />
+      </Section>
     </div>
   );
 }

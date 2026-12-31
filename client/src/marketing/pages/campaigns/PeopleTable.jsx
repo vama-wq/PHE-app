@@ -1,15 +1,18 @@
 // Everyone on the stall ★ list in the app, with a tick for every message really sent
-// (prospect_touches) and where each person stands (campaign_sequence). Read-only.
+// (prospect_touches) and where each person stands (campaign_sequence). Once the message texts
+// are loaded ('kk_star_messages'), each touch shows a chip per channel instead: sent with its date,
+// scheduled, still to come, stopped or held. A row opens that person's messages. Read-only.
 // Filters live in the address: ?tier=A&touch=t3&show=sent&q=rajkot
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Check, Mail, MessageCircle, Phone, RotateCcw } from 'lucide-react';
+import { CalendarClock, Check, Mail, MessageCircle, Phone, RotateCcw } from 'lucide-react';
 import {
   Button, Callout, DataTable, Empty, ErrorBox, Loading, SearchBox, StatusPill, cx, fmtDate, fmtNum, fmtRel, plural, useQueryParam,
 } from '../../ui';
 import { STATUS_KEYS } from '../../labels';
 import { FilterChips, TierPill, useSetParams } from './bits';
-import { STALL_TOUCH_SHORT, TIER_ORDER, leadsUrl, touchTitle } from './util';
+import { STALL_TOUCH_SHORT, TIER_ORDER, touchTitle } from './util';
+import { StateChip } from './MessageParts';
+import { CHANNEL_ORDER, STATE_ORDER } from './msgHelpers';
 
 // Replied / Not interested / Left out: the sync moves stopped and held people to these statuses.
 const STOP_STATUSES = ['skip', 'not_interested', 'replied'];
@@ -73,6 +76,40 @@ function TickCell({ plan, ticks }) {
   );
 }
 
+/** One touch for one person, from the Mac's message list: a chip per channel. */
+function MsgCell({ t, today }) {
+  const chans = CHANNEL_ORDER.filter((c) => t?.[c]);
+  if (!chans.length) return <span className="text-slate-300" title="Not in their plan">—<span className="sr-only">Not in their plan</span></span>;
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      {chans.map((c) => <StateChip key={c} m={t[c]} channel={c} today={today} />)}
+    </span>
+  );
+}
+
+const msgSort = (t) => {
+  if (!t) return null;
+  const first = CHANNEL_ORDER.map((c) => t[c]).find(Boolean);
+  if (!first) return null;
+  const i = STATE_ORDER.indexOf(first.state);
+  return `${i === -1 ? 9 : i}${first.at || '9999'}`;
+};
+
+function MsgLegend() {
+  return (
+    <ul className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-slate-600" aria-label="What the chips mean">
+      <li className="inline-flex items-center gap-1.5"><Mail size={15} aria-hidden="true" className="text-slate-400" /> email
+        <MessageCircle size={15} aria-hidden="true" className="ml-2 text-slate-400" /> WhatsApp</li>
+      <li className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-emerald-500" aria-hidden="true" />Sent, with its date</li>
+      <li className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-navy-400" aria-hidden="true" />Scheduled in Gmail</li>
+      <li className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-amber-400" aria-hidden="true" />Made, not seen in Sent yet</li>
+      <li className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-slate-300" aria-hidden="true" />Still to come ("About" = an estimate)</li>
+      <li className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-accent" aria-hidden="true" />Overdue</li>
+      <li className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-rose-400" aria-hidden="true" />Stopped</li>
+    </ul>
+  );
+}
+
 function Legend() {
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-600" aria-label="What the marks mean">
@@ -101,9 +138,17 @@ function Legend() {
  * data: GET /marketing/campaigns/people → { people, total, ticks_total, last_tick_at, touch_keys }
  * touchOrder: the campaign's touches in order (from the snapshot), so t6 and t7 show before they exist.
  * snapshotSent: messages the Mac counts as sent, to explain when the app's ticks are behind.
+ * msgs: useStallMessages() — when its data is loaded, touch cells show each message's state and date.
+ * onOpenPerson({ pid, company }): a row was tapped (opens that person's messages).
+ * today: 'YYYY-MM-DD' in India.
  */
-export default function PeopleTable({ data, loading, error, reload, touchOrder, snapshotSent }) {
-  const navigate = useNavigate();
+export default function PeopleTable({ data, loading, error, reload, touchOrder, snapshotSent, msgs, onOpenPerson, today }) {
+  const msgData = msgs?.data;
+  const msgByPid = useMemo(() => {
+    const m = new Map();
+    for (const r of msgData?.rows || []) if (r.prospect_id) m.set(r.prospect_id, r);
+    return m;
+  }, [msgData]);
   const [q, setQ] = useQueryParam('q', '');
   const [tier, setTier] = useQueryParam('tier', '');
   const [touch, setTouch] = useQueryParam('touch', '');
@@ -153,7 +198,8 @@ export default function PeopleTable({ data, loading, error, reload, touchOrder, 
   const clear = () => setParams({ q: '', tier: '', touch: '', show: '' });
 
   // Touch columns only for touches someone already has (touches 6 and 7 appear once the agent writes them).
-  const tableKeys = useMemo(() => order.filter((k) => people.some((p) => inTouch(p, k))), [order, people]);
+  // With the Mac's message list loaded, every touch anyone on the list has.
+  const tableKeys = useMemo(() => order.filter((k) => people.some((p) => inTouch(p, k) || !!msgByPid.get(p.id)?.touches?.[k])), [order, people, msgByPid]);
   const hiddenKeys = order.filter((k) => !tableKeys.includes(k));
 
   const columns = useMemo(() => [
@@ -185,15 +231,23 @@ export default function PeopleTable({ data, loading, error, reload, touchOrder, 
     ...tableKeys.map((k) => ({
       key: `touch_${k}`,
       label: <span title={STALL_TOUCH_SHORT[k] || ''}>{touchTitle(k).replace('Touch ', 'T')}</span>,
-      align: 'center', nowrap: true, defaultDir: 'desc',
-      sortValue: (p) => (inTouch(p, k) ? Object.keys(p.ticks?.[k] || {}).length + 0.5 : null),
-      render: (p) => <TickCell plan={p.plan?.[k]} ticks={p.ticks?.[k]} />,
+      align: msgData ? 'left' : 'center', nowrap: true,
+      sortValue: (p) => {
+        const mr = msgByPid.get(p.id);
+        if (mr) return msgSort(mr.touches?.[k]);
+        return inTouch(p, k) ? Object.keys(p.ticks?.[k] || {}).length + 0.5 : null;
+      },
+      defaultDir: msgData ? 'asc' : 'desc',
+      render: (p) => {
+        const mr = msgByPid.get(p.id);
+        return mr ? <MsgCell t={mr.touches?.[k]} today={today} /> : <TickCell plan={p.plan?.[k]} ticks={p.ticks?.[k]} />;
+      },
     })),
     {
       key: 'status', label: 'Status in the app', nowrap: true,
       sortValue: (p) => STATUS_KEYS.indexOf(p.status), render: (p) => <StatusPill status={p.status} />,
     },
-  ], [order, tableKeys]);
+  ], [order, tableKeys, msgByPid, msgData, today]);
 
   if (loading) return <Loading label="Loading the people on this list…" rows={6} />;
   if (error) return <ErrorBox error={error} onRetry={reload} title="Could not load the people on the stall ★ list" />;
@@ -230,7 +284,17 @@ export default function PeopleTable({ data, loading, error, reload, touchOrder, 
         </div>
       </div>
 
-      <Legend />
+      {msgs && !msgs.opened && (
+        <div className="flex flex-col gap-2 rounded-xl bg-slate-50 p-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[15px] text-slate-700">The ticks below come from the app. See each message's own state and date instead:</p>
+          <Button variant="secondary" size="sm" icon={CalendarClock} onClick={msgs.open} className="shrink-0">Show each message's date</Button>
+        </div>
+      )}
+      {msgs?.opened && !msgData && !msgs.missing && !msgs.error && <Loading label="Loading each message's date…" />}
+      {msgs?.opened && (msgs.missing || msgs.error) && (
+        <p className="text-sm text-slate-500">Each message's date is not available yet, so the ticks below come from the app.</p>
+      )}
+      {msgData ? <MsgLegend /> : <Legend />}
       {hiddenKeys.length > 0 && (
         <p className="-mt-2 text-sm text-slate-500">
           {hiddenKeys.map(touchTitle).join(' and ')} {hiddenKeys.length === 1 ? 'gets its column' : 'get their columns'} once the agent writes {hiddenKeys.length === 1 ? 'it' : 'them'}.
@@ -239,7 +303,7 @@ export default function PeopleTable({ data, loading, error, reload, touchOrder, 
       )}
 
       <DataTable caption="People on the stall ★ list" columns={columns} rows={rows} rowKey="id"
-        onRowClick={(p) => navigate(leadsUrl({ id: p.id }))}
+        onRowClick={(p) => onOpenPerson?.({ pid: p.id, company: p.company })}
         initialSort={{ key: 'tier', dir: 'asc' }} pageSize={50}
         empty={touchKey === 't6' || touchKey === 't7'
           ? 'Nobody yet: the agent adds touches 6 and 7 to each person when it writes those emails.'
@@ -247,8 +311,10 @@ export default function PeopleTable({ data, loading, error, reload, touchOrder, 
 
       <div className="space-y-2 text-sm text-slate-500">
         <p>
-          Tap a row to open the lead. Ticks are copied into the app by the agents at the end of each Gmail outreach run
-          (weekdays) and each WhatsApp sitting.
+          Tap a row to see every message to that person, word for word, with a link to the lead.
+          {msgData
+            ? ' The chips come from your Mac\'s campaign file, the same one the agents use.'
+            : ' Ticks are copied into the app by the agents at the end of each Gmail outreach run (weekdays) and each WhatsApp sitting.'}
           {data?.last_tick_at ? ` Newest tick: ${fmtDate(data.last_tick_at, { time: true })} (${fmtRel(data.last_tick_at)}).` : ' No ticks yet.'}
         </p>
       </div>

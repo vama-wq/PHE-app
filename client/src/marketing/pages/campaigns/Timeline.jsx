@@ -1,7 +1,7 @@
 // Stall ★ timeline: a horizontal date strip (one row per touch, a red line for today) and,
 // under it, one card per touch with its dates and its counts per channel.
 import { Fragment, useMemo } from 'react';
-import { CalendarDays, Mail, MessageCircle, Users } from 'lucide-react';
+import { CalendarDays, FileText, Mail, MessageCircle, Users } from 'lucide-react';
 import { Button, Callout, Card, InfoTip, Pill, ProgressBar, cx, fmtNum } from '../../ui';
 import { CountGrid } from './bits';
 import {
@@ -176,8 +176,8 @@ function ChannelHeading({ icon: Icon, iconCls, children, rows }) {
   );
 }
 
-/** One touch: dates, who gets it, and the counts per channel. */
-export function TouchCard({ t, today, highlighted, peopleCount, onSeePeople }) {
+/** One touch: dates, who gets it, and the counts per channel. onRead(touch) jumps to its texts. */
+export function TouchCard({ t, today, highlighted, peopleCount, onSeePeople, onRead }) {
   const st = touchState(t, today);
   const pd = t.planned_dates;
   const inWindow = !!pd?.from && today >= pd.from && today <= (pd.to || pd.from);
@@ -188,10 +188,17 @@ export function TouchCard({ t, today, highlighted, peopleCount, onSeePeople }) {
     <Card id={`touch-${t.touch}`}
       title={`${touchTitle(t.touch)}: ${touchWhat(t.label) || STALL_TOUCH_SHORT[t.touch] || ''}`}
       className={cx('scroll-mt-24 transition-shadow', inWindow && 'ring-2 ring-navy', highlighted && 'ring-4 ring-accent-300')}
-      footer={onSeePeople && (
-        <Button variant="secondary" size="sm" icon={Users} onClick={() => onSeePeople(t.touch)}>
-          {peopleCount ? `See the ${fmtNum(peopleCount)} people in the app` : 'See who gets it'}
-        </Button>
+      footer={(onSeePeople || onRead) && (
+        <div className="flex flex-wrap gap-2">
+          {onRead && (
+            <Button variant="secondary" size="sm" icon={FileText} onClick={() => onRead(t.touch)}>Read what it says</Button>
+          )}
+          {onSeePeople && (
+            <Button variant="secondary" size="sm" icon={Users} onClick={() => onSeePeople(t.touch)}>
+              {peopleCount ? `See the ${fmtNum(peopleCount)} people in the app` : 'See who gets it'}
+            </Button>
+          )}
+        </div>
       )}>
       <div className="space-y-4">
         <div className="flex flex-wrap gap-2">
@@ -282,14 +289,14 @@ export function TouchCard({ t, today, highlighted, peopleCount, onSeePeople }) {
 }
 
 /** Strip + cards together. */
-export default function Timeline({ touches, today, quietDays, noSundays, highlighted, onPick, peopleByTouch, onSeePeople }) {
+export default function Timeline({ touches, today, quietDays, noSundays, highlighted, onPick, peopleByTouch, onSeePeople, onRead }) {
   return (
     <Fragment>
       <TimelineStrip touches={touches} today={today} quietDays={quietDays} noSundays={noSundays} onPick={onPick} />
       <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {touches.map((t) => (
           <TouchCard key={t.touch} t={t} today={today} highlighted={highlighted === t.touch}
-            peopleCount={peopleByTouch?.[t.touch]} onSeePeople={onSeePeople} />
+            peopleCount={peopleByTouch?.[t.touch]} onSeePeople={onSeePeople} onRead={onRead} />
         ))}
       </div>
     </Fragment>

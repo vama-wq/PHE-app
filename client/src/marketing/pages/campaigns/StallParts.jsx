@@ -60,7 +60,7 @@ export function NeedsYou({ items, at }) {
 export function WaitingForEmail({ rows }) {
   if (!rows?.length) return null;
   const groups = [
-    { key: 'drafts', title: 'In your Gmail Drafts: press Send', test: (r) => /draft/i.test(r.email) },
+    { key: 'drafts', title: 'In your Gmail Drafts: press Send', test: (r) => /gmail drafts/i.test(r.email) },
     { key: 'scheduled', title: 'Scheduled in Gmail: goes by itself', test: (r) => /^scheduled/i.test(r.email) },
     { key: 'notyet', title: 'Not written yet: the agent writes it on its next run', test: (r) => /not drafted/i.test(r.email) },
     { key: 'other', title: 'Other', test: () => true },
