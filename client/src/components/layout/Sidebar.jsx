@@ -21,6 +21,8 @@ export const NAV_ITEMS = [
   { id: 'manufacturing-plan', to: '/manufacturing-plan', icon: Calendar, label: 'Mfg Plan', roles: ['owner','production'], badge: 'manufacturing-plan' },
   { id: 'qc',            to: '/qc',            icon: FlaskConical,    label: 'Quality Check',   roles: ['design','owner','admin'], badge: 'qc' },
   { id: 'dispatch',      to: '/dispatch',      icon: Truck,           label: 'Dispatch',        roles: null, badge: 'dispatch' },
+  // Electronic Delivery Challans (owner, 31 Dec 2026) — shown under Dispatch.
+  { id: 'delivery-challans', to: '/delivery-challans', icon: FileText, label: 'Delivery Challans', roles: ['owner','accounts','admin'], badge: 'delivery-challans', sub: true },
   { id: 'customer-queries', to: '/customer-queries', icon: HelpCircle,   label: 'Customer Queries', roles: null, badge: 'customer-queries' },
   // Design / QC sees Finished Goods too (owner, 7 Oct 2026) — view only; stock
   // in/out stays with owner, admin and accounts on the server.
@@ -95,7 +97,9 @@ export default function Sidebar() {
             try {
               const allowed = JSON.parse(user.permitted_modules);
               // 'drawings' is not a module-gated item — always allow for allowed roles
-              if (item.id !== 'drawings' && !allowed.includes(item.id)) return false;
+              // Delivery Challans go with Dispatch (owner, 31 Dec 2026).
+              const gate = item.id === 'delivery-challans' ? 'dispatch' : item.id;
+              if (item.id !== 'drawings' && !allowed.includes(gate)) return false;
             } catch (e) {}
           }
           return true;

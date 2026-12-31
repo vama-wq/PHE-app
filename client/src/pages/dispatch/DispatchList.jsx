@@ -7,7 +7,9 @@ import FileUpload from '../../components/ui/FileUpload';
 import StatusBadge from '../../components/ui/StatusBadge';
 import { fmtDate, fmtDateTime, downloadExcel, PRODUCTION_STAGES } from '../../lib/utils';
 import { compressImages } from '../../lib/compressImage';
-import { Upload, Search, BarChart2, Download, X, CheckCircle, Circle, AlertTriangle, ArrowRight, HelpCircle, DollarSign } from 'lucide-react';
+import { Upload, Search, BarChart2, Download, X, CheckCircle, Circle, AlertTriangle, ArrowRight, HelpCircle, DollarSign, Printer, FileText } from 'lucide-react';
+import ChallanForm from './ChallanForm';
+import { openChallanPrint, challanState, money } from '../../lib/challans';
 
 // Route label helper
 function routeLabel(route, dispQty, fgQty) {
@@ -616,6 +618,19 @@ function DispatchDocModal({ jc, onClose, onSave }) {
   const dispQty = jc.qc_dispatch_qty != null ? jc.qc_dispatch_qty : jc.net_qty ?? jc.qty;
 
   // Load existing docs
+  // An Electronic Delivery Challan for this card (owner, 31 Dec 2026): when no
+  // invoice is to be raised, it goes with the goods instead.
+  const [challanInfo, setChallanInfo] = useState(null);   // { existing, needs_owner_ok, exempt, form }
+  const [makingChallan, setMakingChallan] = useState(false);
+  const loadChallan = () => api.get('/challans/prefill', { params: { job_card_id: jc.id } }).then(r => {
+    setChallanInfo(r.data);
+    const ex = r.data.existing;
+    if (ex) setF(p => ({ ...p, shipping_carrier: p.shipping_carrier || ex.transporter || '', tracking_number: p.tracking_number || ex.lr_no || '' }));
+  }).catch(() => setChallanInfo(null));
+  useEffect(() => { loadChallan(); }, [jc.id]);
+  const challan = challanInfo?.existing || null;
+  const challanReady = !!challan && !(challan.missing || []).length;
+
   const loadDocs = () => {
     api.get(`/dispatch/job-card/${jc.id}`).then(r => {
       setDocs(r.data);
@@ -763,6 +778,35 @@ function DispatchDocModal({ jc, onClose, onSave }) {
           )}
         </div>
 
+        {/* ── Electronic Delivery Challan: instead of the invoice (owner, 31 Dec 2026) ── */}
+        {!invoiceUploaded && challanInfo && (
+          challan ? (
+            <div className={`rounded-xl border-2 p-4 ${challanReady ? 'border-green-200 bg-green-50' : 'border-amber-200 bg-amber-50'}`}>
+              <div className="flex items-center gap-2 flex-wrap">
+                <FileText size={17} className={challanReady ? 'text-green-600' : 'text-amber-600'} />
+                <h3 className="font-semibold text-sm">Delivery challan {challan.challan_no}</h3>
+                <span className={`text-xs px-2 py-0.5 rounded-full border ${challanState(challan).cls}`}>{challanState(challan).label}</span>
+                <span className="text-xs text-gray-500">₹{money(challan.total_value)}{invoiceOptional ? '' : ' — goes instead of the invoice'}</span>
+                {!(challan.needs_owner_ok && !challan.owner_ok_at) && (
+                  <button className="btn-secondary btn-sm ml-auto flex items-center gap-1" onClick={() => openChallanPrint(challan.id)}><Printer size={13} /> Print</button>
+                )}
+              </div>
+              {(challan.missing || []).length > 0 && (
+                <p className="text-xs text-amber-800 mt-2">Before dispatch: {challan.missing.join('; ')}. {(challan.missing || []).some(m => m.startsWith('the e-way')) && <Link className="underline" to={`/delivery-challans?open=${challan.id}`}>Add it on the challan</Link>}</p>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-gray-300 p-3 flex items-center gap-3">
+              <FileText size={16} className="text-gray-400" />
+              <span className="text-sm text-gray-600 flex-1">
+                {invoiceOptional ? 'Send a delivery challan with the goods?' : 'No invoice to be raised for this dispatch?'}
+                {challanInfo.needs_owner_ok && <span className="text-xs text-gray-400"> The owner's OK is needed for a normal order.</span>}
+              </span>
+              <button className="btn-secondary btn-sm" onClick={() => setMakingChallan(true)}>Make a delivery challan</button>
+            </div>
+          )
+        )}
+
         {/* ── Additional Documents (optional) ── */}
         <div className="border border-gray-200 rounded-xl p-4">
           <div className="flex items-center justify-between mb-2">
@@ -844,12 +888,19 @@ function DispatchDocModal({ jc, onClose, onSave }) {
         <div className="flex gap-3">
           <button className="btn-secondary flex-1" onClick={onClose}>Cancel</button>
           <button className="btn-primary flex-1" onClick={handleDispatch}
-            disabled={saving || (!invoiceUploaded && !invoiceOptional)}
-            title={!invoiceUploaded && !invoiceOptional ? 'Upload an invoice first' : ''}>
+            disabled={saving || (!invoiceUploaded && !invoiceOptional && !challanReady)}
+            title={!invoiceUploaded && !invoiceOptional && !challanReady ? (challan ? `Delivery challan ${challan.challan_no}: ${(challan.missing || []).join('; ')}` : 'Upload an invoice, or make a delivery challan') : ''}>
             {saving ? 'Dispatching...' : 'Mark as Dispatched'}
           </button>
         </div>
       </div>
+
+      {makingChallan && challanInfo && (
+        <Modal open title={`Delivery challan — ${jc.job_card_no}`} onClose={() => setMakingChallan(false)} size="full">
+          <ChallanForm jobCardId={jc.id} prefill={challanInfo} onCancel={() => setMakingChallan(false)}
+            onSaved={() => { setMakingChallan(false); loadChallan(); }} />
+        </Modal>
+      )}
 
       {/* Edit Document Modal */}
       {editingDoc && (

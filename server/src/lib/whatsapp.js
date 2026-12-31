@@ -76,6 +76,7 @@ const KINDS = [
   { type: 'capa_ready',         group: 'approval', default: true,  label: 'CAPA report ready for approval' },
   { type: 'price_request',      group: 'approval', default: true,  label: 'Price requested for a job card' },
   { type: 'terminals_short',    group: 'approval', default: true,  label: 'Terminal pin short — slip held until OK' },
+  { type: 'challan_ok',         group: 'approval', default: true,  label: 'Delivery challan instead of an invoice — needs your OK' },
   { type: 'order_message',      group: 'mention',  default: true,  label: 'Order threads — @mentions, and orders resubmitted for approval' },
   { type: 'po_message',         group: 'mention',  default: true,  label: 'Purchase-order threads — @mentions' },
   { type: 'query_message',      group: 'mention',  default: true,  label: 'Customer-query threads — @mentions' },

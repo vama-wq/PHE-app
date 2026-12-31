@@ -91,6 +91,7 @@ app.use('/api/drawings',        require('./routes/drawings'));
 app.use('/api/drawing-agent',   require('./routes/drawingAgent'));
 app.use('/api/production',      require('./routes/production'));
 app.use('/api/dispatch',        require('./routes/dispatch'));
+app.use('/api/challans',        require('./routes/challans'));
 app.use('/api/activity',        require('./routes/activity'));
 app.use('/api/qc',              require('./routes/qc'));
 app.use('/api/suppliers',       require('./routes/suppliers'));

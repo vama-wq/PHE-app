@@ -2727,6 +2727,65 @@ async function initDB(retries = 20, delayMs = 10000) {
     )`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_iqc_sheets_card ON inventory_qc_sheets(job_card_id, created_at DESC)`);
 
+    // Electronic Delivery Challans (owner, 31 Dec 2026): goods sent without a
+    // tax invoice — at dispatch, or for anything else (purchase, job work,
+    // returns). Numbered EDC-PHE-NN/26-27 per financial year; never deleted,
+    // only cancelled, so the numbers never skip. lib/challans.js.
+    await pool.query(`CREATE TABLE IF NOT EXISTS delivery_challans (
+      id SERIAL PRIMARY KEY,
+      challan_no TEXT NOT NULL UNIQUE,
+      fy TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      challan_date DATE NOT NULL,
+      status TEXT NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','cancelled')),
+      kind TEXT NOT NULL CHECK (kind IN ('dispatch','standalone')),
+      job_card_id INTEGER REFERENCES job_cards(id) ON DELETE SET NULL,
+      order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+      query_id INTEGER REFERENCES customer_queries(id) ON DELETE SET NULL,
+      customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+      supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+      po_id INTEGER REFERENCES purchase_orders(id) ON DELETE SET NULL,
+      card_status_at_issue TEXT,
+      consignee_name TEXT NOT NULL,
+      consignee_address TEXT,
+      consignee_gstin TEXT,
+      place_of_supply TEXT,
+      transporter TEXT,
+      lr_no TEXT,
+      vehicle_no TEXT,
+      eway_bill_no TEXT,
+      packages TEXT,
+      reason TEXT NOT NULL CHECK (reason IN ('job_work','return_replacement','not_for_sale','others')),
+      reason_other TEXT,
+      details TEXT,
+      lines JSONB NOT NULL,
+      total_value NUMERIC(14,2) NOT NULL DEFAULT 0,
+      needs_owner_ok BOOLEAN NOT NULL DEFAULT FALSE,
+      owner_ok_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      owner_ok_at TIMESTAMPTZ,
+      cancel_reason TEXT,
+      cancelled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      cancelled_at TIMESTAMPTZ,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (fy, seq)
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_challans_card ON delivery_challans(job_card_id) WHERE job_card_id IS NOT NULL`);
+    // Which purchase order a purchase challan is for, and where the card stood
+    // when its challan was made (goods can leave before QC is done in the app).
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS po_id INTEGER REFERENCES purchase_orders(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS card_status_at_issue TEXT`);
+    // Images the app prints that are not kept in the code — the authorised
+    // signatory's stamp on the delivery challan (owner, 31 Dec 2026).
+    await pool.query(`CREATE TABLE IF NOT EXISTS app_assets (
+      key TEXT PRIMARY KEY,
+      mime TEXT NOT NULL,
+      data BYTEA NOT NULL,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+
       // Seed default users only on first run (empty table)
       const { rows } = await pool.query('SELECT COUNT(*) AS c FROM users');
       if (parseInt(rows[0].c, 10) === 0) {

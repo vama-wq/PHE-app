@@ -31,6 +31,7 @@ import FinishedGoodsDetail from './pages/finishedGoods/FinishedGoodsDetail';
 import FinishedGoodsLog from './pages/finishedGoods/FinishedGoodsLog';
 import DrawingsList from './pages/drawings/DrawingsList';
 import DrawingsToMake from './pages/drawings/DrawingsToMake';
+import DeliveryChallans from './pages/dispatch/DeliveryChallans';
 import CustomerQueryList from './pages/customerQueries/CustomerQueryList';
 import CustomerQueryDetail from './pages/customerQueries/CustomerQueryDetail';
 import OrderTimeline from './pages/customerQueries/OrderTimeline';
@@ -110,6 +111,11 @@ export default function App() {
 
           <Route path="production" element={<ModuleRoute module="production"><ProductionDashboard /></ModuleRoute>} />
           <Route path="dispatch"   element={<ModuleRoute module="dispatch"><DispatchList /></ModuleRoute>} />
+          <Route path="delivery-challans" element={
+            <ProtectedRoute roles={['owner','accounts','admin']}>
+              <DeliveryChallans />
+            </ProtectedRoute>
+          } />
           <Route path="customer-queries" element={<ModuleRoute module="dispatch"><CustomerQueryList /></ModuleRoute>} />
           <Route path="customer-queries/:id" element={<ModuleRoute module="dispatch"><CustomerQueryDetail /></ModuleRoute>} />
           <Route path="order-timeline/:orderId" element={<OrderTimeline />} />
