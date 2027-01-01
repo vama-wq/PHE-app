@@ -37,7 +37,7 @@ Some figures for the `/marketing` dashboard exist only as files on Vama's Mac: a
   - "list" = the app's segment. The snapshot keeps the slug in `list` and gives a friendly `name` where it is useful.
   - "touch" = one planned message (an email or a WhatsApp) in a campaign's sequence.
 
-Keys: `meta`, `agents`, `kk_star`, `kk_star_messages` (on demand), `wa_today`, `gmail`, `gmail_messages` (on demand), `enquiries`, `replies`, `wa_replies`, `seo`, `blog`, `social`, `tenders`, `switches`.
+Keys: `meta`, `agents`, `kk_star`, `kk_star_messages` (on demand), `wa_today`, `gmail`, `gmail_messages` (on demand), `enquiries`, `replies`, `wa_replies`, `seo`, `blog`, `social`, `tenders`, `switches`, `campaign_proposals`.
 
 All examples below are made up. They show shape only.
 
@@ -825,4 +825,77 @@ Shows what is stopped, paused or on hold, since when, and why, all in one place.
     "why": "Instagram disabled the account on 26 Nov 2026. Paused in every agent until you say so." },
   { "key": "hold:pharma", "list": "pharma", "name": "Emails to \"Pharma OEMs\"", "state": "hold", "label": "On hold", "since": "2026-12-29",
     "why": "On hold until you approve a new campaign for this list." } ] }
+```
+
+---
+
+## campaign_proposals
+
+The 7 campaigns drafted on 29 Dec 2026 (design: `MARKETING_CAMPAIGN_MONTHS.md`) and where each stands. Used by Campaigns → Waiting for your OK, the Today line "campaigns waiting for your OK", and the `campaign_approve` request check.
+
+Source on the Mac: `data/outreach/campaign_proposals.json`, built by `scripts/outreach/campaign_month/proposals.cjs` from `campaigns_2027/campaigns_ordered.json` + `meta.json`, with list counts read from the app database (read-only). The dashboard-requests agent changes a status with `proposals.cjs set <key> approved|not_now`; the next push (every 30 minutes) shows it.
+
+```ts
+{ version: 1,
+  counts_at: string | null,               // ISO: when the people counts were read from the app database
+  limits: { new_per_day: 20, total_per_day: 40 } | null,   // shared by ALL campaigns per send day (kk-star included)
+  total: number,
+  by_status: { proposed?: number, approved?: number, not_now?: number },
+  campaigns: Array<{
+    key: string,                          // "kk-star" | "israel-after" | "kk-general" | "gulf-trip" | "pharma-lab" | "africa-partners" | "vietnam"
+    order: number | null,                 // 1..7, the order Vama saw on 29 Dec
+    name: string, short_name: string | null,
+    status: "proposed" | "approved" | "not_now",
+    approved_on: string | null,           // YYYY-MM-DD (IST)
+    decided_on: string | null,            // YYYY-MM-DD: the last approve / not-now
+    request_id: number | null,            // the marketing_requests row that changed it, if any
+    lists: Array<{ segment: string, name: string | null, country: string | null,
+                   people: number | null, with_email: number | null,
+                   open_with_email: number | null }>,   // open = with email and not stopped / not a customer
+    lists_missing: Array<{ segment: string, name: string | null, why: string | null }>,   // e.g. no UAE list yet
+    people: number | null, with_email: number | null,
+    first_emails: number | null,          // sum of open_with_email: at most this many first emails
+    audience: string | null, goal: string | null,
+    window: { from: string | null, to: string | null },   // YYYY-MM-DD, first and last planned touch
+    channels: string[],                   // ["email"] or ["email", "whatsapp"]
+    touches: Array<{
+      n: number | null, channel: string | null,            // "email" | "whatsapp" | "email+whatsapp" | "call" | "visit"
+      date: string | null,                // YYYY-MM-DD of the first send of this touch, if fixed
+      date_rule: string | null, send_time: string | null,  // plain words from the plan
+      audience: string | null, purpose: string | null,
+      subject: string | null,
+      email_text: string | null,          // the approved text; **bold** marks bold; may name variants in [brackets]
+      bold: string[], whatsapp_text: string | null, link: string | null, word_count: number | null,
+      photo: string[],                    // photo file names named by the plan
+      photo_note: string | null,
+      photos_missing: string[]            // named photos not found in phe-claude-code/output/
+    }>,
+    open_questions: string[],             // questions for Vama written with the plan
+    notes: string[],
+    blockers: Array<{ what: "list_missing" | "photo_missing" | "flyer_missing", touch: number | null, list: string | null, text: string }>
+  }> }
+```
+
+- Large (about 165 KB on 1 Jan 2027, almost all of it `touches[].email_text`). It comes with the normal GET today; if that list gets slow, move it to the on-demand keys and give the Today line a small summary instead.
+- Statuses: a new campaign is `proposed`; `approved` after her "Approve this campaign"; `not_now` after "Not now" (she can still approve it later). `kk-star` is `approved` (29 Dec 2026).
+- A `blockers` row means some emails of that campaign cannot go yet (a flyer or photo missing, a list missing). The month file leaves those emails out and lists the same blocker.
+- No email addresses or phone numbers: hidden on the Mac (`(email hidden)`, `(number hidden)`) and scrubbed again by the pusher.
+
+```json
+{ "version": 1, "counts_at": "2027-01-01T06:00:00.000Z", "limits": { "new_per_day": 20, "total_per_day": 40 },
+  "total": 2, "by_status": { "approved": 1, "proposed": 1 },
+  "campaigns": [
+    { "key": "example-lab", "order": 5, "name": "Example Lab Makers 2027", "short_name": "Example Lab", "status": "proposed",
+      "approved_on": null, "decided_on": null, "request_id": null,
+      "lists": [ { "segment": "example-lab", "name": "Example lab makers", "country": "India", "people": 40, "with_email": 35, "open_with_email": 33 } ],
+      "lists_missing": [], "people": 40, "with_email": 35, "first_emails": 33,
+      "audience": "Makers of example ovens who visited the stall.", "goal": "One photo or drawing from each.",
+      "window": { "from": "2027-01-12", "to": "2027-03-19" }, "channels": ["email"],
+      "touches": [ { "n": 1, "channel": "email", "date": "2027-01-12", "date_rule": "Tuesday", "send_time": "10:30 IST",
+        "audience": "All 33", "purpose": "First email", "subject": "Oven heaters matched from one photo",
+        "email_text": "Hello Example team,\n\nI'm Vama from **Peena Heat Elements** …", "bold": ["Peena Heat Elements"],
+        "whatsapp_text": null, "link": "https://www.phe.co.in/", "word_count": 70,
+        "photo": ["05 Example photo.jpg"], "photo_note": null, "photos_missing": [] } ],
+      "open_questions": ["Which days can you host plant visits?"], "notes": [],
+      "blockers": [ { "what": "flyer_missing", "touch": 5, "list": null, "text": "Touch 5: the flyer example-flyer.jpg is not in phe-claude-code/output/ yet, so those emails cannot go." } ] } ] }
 ```

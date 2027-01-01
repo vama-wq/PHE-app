@@ -12,6 +12,8 @@
 //   /api/marketing/<tab>/*         → today, leads, campaigns, website, social, tenders (one file each)
 //   /api/marketing/actions, /requests*, /ticks*  → "Ask Claude to do this" buttons and Done ticks (./requests.js,
 //        registry in lib/marketingActions.js, design MARKETING_REQUESTS.md)
+//   /api/marketing/campaign-months*  → each approved campaign's month of emails, exactly as they would go, for the
+//        owner's OK (./campaignMonths.js, design MARKETING_CAMPAIGN_MONTHS.md). Nothing there sends or schedules.
 const router = require('express').Router();
 const zlib = require('zlib');
 const { getDB } = require('../../db');
@@ -98,6 +100,7 @@ router.use(require('./requests'));
 router.use('/today', require('./today'));
 router.use('/leads', require('./leads'));
 router.use('/campaigns', require('./campaigns'));
+router.use('/campaign-months', require('./campaignMonths'));
 router.use('/website', require('./website'));
 router.use('/social', require('./social'));
 router.use('/tenders', require('./tenders'));

@@ -21,6 +21,12 @@ export const ROW_BUTTONS = {
     { action: 'blog_topic', label: 'Approve and write now', preset: { decision: 'approve_write' }, variant: 'secondary' },
     { action: 'blog_topic', label: 'Not this one', preset: { decision: 'decline' }, variant: 'secondary' },
   ],
+  // Campaigns → Waiting for your OK (MARKETING_CAMPAIGN_MONTHS.md). Approving only marks the campaign approved
+  // and asks Claude to prepare its month of emails for her OK on the same tab; nothing is sent or scheduled.
+  campaign: [
+    { action: 'campaign_approve', label: 'Approve this campaign', preset: { decision: 'approve' } },
+    { action: 'campaign_approve', label: 'Not now', preset: { decision: 'not_now' }, variant: 'secondary' },
+  ],
 };
 
 /**
@@ -47,6 +53,7 @@ export const targets = {
   kkRow: (s) => (rowNo(s?.row) ? { row: rowNo(s.row) } : null),
   tender: (t) => (t?.id !== undefined && t?.id !== null && String(t.id).trim() ? { id: String(t.id).trim() } : null),
   blog: (t) => (t?.target_keyword && String(t.target_keyword).trim() ? { target_keyword: String(t.target_keyword).trim() } : null),
+  campaign: (c) => (c?.key && /^[a-z0-9][a-z0-9-]{0,60}$/.test(String(c.key)) ? { campaign: String(c.key) } : null),
 };
 
 /** Extra buttons a finished request offers, e.g. "Use this email" after Claude found one. */

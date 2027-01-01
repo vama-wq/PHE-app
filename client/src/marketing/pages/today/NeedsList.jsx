@@ -3,7 +3,8 @@
 // are names) a "Show the names" list underneath.
 // - Claude can do this: the line's or each name's "Ask Claude" buttons (requests/actionsUi.js).
 //   A button only opens a confirm box; nothing is sent from here.
-// - Only you: Open, and on some lines a Done tick that hides the line until a new name arrives.
+// - Only you: Open, and on some lines a Done tick that hides the line until a new name arrives. Lines
+//   that clear by themselves (campaigns and months of emails waiting for her OK) have no tick and a hint.
 // - "Claude needs you": a request Claude handed back shows first, in red, with why.
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -145,6 +146,8 @@ function Line({ line, reqs }) {
             {line.info && <InfoTip title={line.title}>{line.info}</InfoTip>}
           </div>
           {line.why && <p className="mt-1 text-[15px] leading-relaxed text-slate-600">{line.why}</p>}
+          {/* Lines with no Done tick that clear by themselves (e.g. campaigns waiting for her OK) say so. */}
+          {line.hint && <p className="mt-1 text-sm text-slate-500">{line.hint}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {ext ? (
               <Button href={line.open.href} size="sm" iconRight={ExternalLink}>{line.open.label}</Button>

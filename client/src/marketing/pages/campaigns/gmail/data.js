@@ -234,7 +234,7 @@ export function campaignState(code, { msgList, holdSet, retiredSet, switches, co
       lines: [
         zohoLine,
         waLine,
-        { label: 'Gmail emails to this list', word: hold?.label || 'On hold', since: hold?.since || null, why: hold?.why || 'Until you approve a new campaign for this list.' },
+        { label: 'Gmail emails to this list', word: hold?.label || 'On hold', since: hold?.since || null, why: hold?.why || 'Until you approve a new campaign for this list: approve it under Campaigns → Waiting for your OK.' },
       ].filter(Boolean),
     };
   }

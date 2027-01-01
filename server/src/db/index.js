@@ -2913,6 +2913,39 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Marketing requests tables: migration failed (everything else is migrated):', e.message);
       }
 
+      // ── Campaign months (owner, 1 Jan 2027; MARKETING_CAMPAIGN_MONTHS.md) ──────────────────────────────
+      // One row per campaign and month: every email of that month exactly as it would go (plan), written by
+      // the Mac (scripts/outreach/campaign_month/month_sync.cjs). The owner approves it on the marketing
+      // dashboard: her OK stores the plan_hash she saw and a copy of item_hashes ({item_id: sha256}); an email
+      // may be scheduled only while its current hash is still the approved one. results = what the Gmail
+      // agent did per email ({item_id: {state, at, note}}) plus gmail_scheduled_now. Same pattern as
+      // social_plan. Kept last, in its own try, no foreign keys, RLS on here (the sweep above runs earlier).
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS campaign_months (
+            month_key            TEXT PRIMARY KEY,
+            campaign             TEXT NOT NULL,
+            month                TEXT NOT NULL,
+            title                TEXT,
+            plan                 JSONB NOT NULL DEFAULT '{}'::jsonb,
+            plan_hash            TEXT NOT NULL,
+            item_hashes          JSONB NOT NULL DEFAULT '{}'::jsonb,
+            status               TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved', 'changes_requested')),
+            approved_hash        TEXT,
+            approved_item_hashes JSONB,
+            approved_by          INTEGER,
+            approved_at          TIMESTAMPTZ,
+            change_note          TEXT,
+            change_by            INTEGER,
+            change_at            TIMESTAMPTZ,
+            results              JSONB,
+            updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )`);
+        await pool.query(`ALTER TABLE campaign_months ENABLE ROW LEVEL SECURITY`);
+      } catch (e) {
+        console.error('Campaign months table: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {

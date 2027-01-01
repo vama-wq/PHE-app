@@ -216,7 +216,7 @@ function GmailNumbers({ gm, sw, at, onList }) {
         <Callout tone="warn"
           title={`All cold lists are on hold since ${holdSince ? fmtDate(holdSince, { year: false }) : '29 Dec'} until you approve a new campaign for each.`}>
           Nothing new is written or sent to these {plural(holds.length, 'list')}. People part-way through their emails wait where they are.
-          To start a list again, approve a campaign for it in a chat with Claude.
+          To start a list again, approve it under Campaigns → Waiting for your OK.
         </Callout>
       ) : gm.lists_error ? (
         <Callout tone="warn" title="Which lists are on hold is not available yet">{gm.lists_error}</Callout>

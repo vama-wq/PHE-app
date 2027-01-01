@@ -28,30 +28,33 @@ export function countsLine(counts) {
 /**
  * Shows `children(data)` once the texts are loaded. Before that: a short card with one button
  * that loads them (for every part of the page at once), then loading / not available / error.
+ * The words default to the stall ★ ones; another campaign (useMonthMessages) passes its own:
+ * blurb (under the button), loadingLabel, missingTitle, missingText, errorTitle.
  */
-export function MessagesGate({ msgs, what, children, compact = false, buttonLabel = 'Show the messages' }) {
+export function MessagesGate({
+  msgs, what, children, compact = false, buttonLabel = 'Show the messages',
+  blurb = 'Opens every stall ★ email and WhatsApp, word for word, with where each one stands. It loads once for this visit.',
+  loadingLabel = 'Loading every message in the campaign…',
+  missingTitle = 'The message texts are not available yet',
+  missingText = 'Your Mac has not sent the message texts yet. They come with the other figures about every 30 minutes.',
+  errorTitle = 'Could not load the messages',
+}) {
   const waiting = msgs.opened && !msgs.data && !msgs.missing && !msgs.error;
   if (!msgs.opened) {
     return (
       <Card tone="muted">
         {what && <p className="mb-3 text-[15px] text-slate-700">{what}</p>}
         <Button icon={FileText} onClick={msgs.open}>{buttonLabel}</Button>
-        {!compact && (
-          <p className="mt-2 text-sm text-slate-500">
-            Opens every stall ★ email and WhatsApp, word for word, with where each one stands. It loads once for this visit.
-          </p>
-        )}
+        {!compact && blurb && <p className="mt-2 text-sm text-slate-500">{blurb}</p>}
       </Card>
     );
   }
-  if (waiting || msgs.loading) return <Loading label="Loading every message in the campaign…" rows={compact ? 3 : 6} />;
-  if (msgs.error) return <ErrorBox error={msgs.error} onRetry={msgs.reload} title="Could not load the messages" />;
+  if (waiting || msgs.loading) return <Loading label={loadingLabel} rows={compact ? 3 : 6} />;
+  if (msgs.error) return <ErrorBox error={msgs.error} onRetry={msgs.reload} title={errorTitle} />;
   if (msgs.missing || !msgs.data) {
     return (
-      <Callout tone="warn" title="The message texts are not available yet">
-        {msgs.readError
-          ? `Your Mac could not read the campaign file (${msgs.readError}).`
-          : 'Your Mac has not sent the message texts yet. They come with the other figures about every 30 minutes.'}
+      <Callout tone="warn" title={missingTitle}>
+        {msgs.readError ? `Your Mac could not read the campaign file (${msgs.readError}).` : missingText}
         <Freshness at={msgs.updated_at} className="mt-2" />
       </Callout>
     );

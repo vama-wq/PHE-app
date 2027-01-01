@@ -99,7 +99,7 @@ function ListCard({ list, hold, holdSince, inSequence, onShowCampaign }) {
             <Pill tone="amber" className="mb-1.5">On hold</Pill>
             <div>
               <span className="font-semibold">No campaign approved yet: on hold</span>
-              {holdSince ? ` since ${fmtDate(holdSince)}` : ''}. Nothing goes to this list until you approve a campaign for it.
+              {holdSince ? ` since ${fmtDate(holdSince)}` : ''}. Nothing goes to this list until you approve a campaign for it under Campaigns → Waiting for your OK.
             </div>
           </div>
         ) : (
@@ -182,7 +182,7 @@ function ListsPart({ items, listsApi, onShowCampaign }) {
 
       {gm && running === 0 && (
         <Callout tone="info" title="No campaign is running for any of these lists">
-          Lists marked On hold wait for you to approve a new campaign for each, in a chat with Claude. Nothing is sent to them until then.
+          Lists marked On hold wait until you approve a new campaign for each. Approve it under Campaigns → Waiting for your OK. Nothing is sent to them until then.
           Enquiries are on the <Link to="/leads" className="font-semibold underline">Leads page</Link>.
         </Callout>
       )}

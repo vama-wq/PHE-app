@@ -2,7 +2,9 @@
 // used on the dashboard, where things are, and common questions. Static content; the search
 // box (?q=) filters the words, places and questions. Deep links: /help#word-touch, /help#q-old-numbers.
 import { Children, isValidElement, useMemo } from 'react';
-import { ArrowRight, Bot, ChevronDown, Clock, MessageCircleQuestion, ShieldCheck, User } from 'lucide-react';
+import {
+  ArrowRight, Bot, CalendarClock, CheckCircle2, ChevronDown, Clock, Mail, MessageCircleQuestion, RefreshCw, ShieldCheck, User,
+} from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Button, Callout, CopyButton, Empty, Page, SearchBox, Section, cx, useQueryParam,
@@ -85,13 +87,54 @@ const ASKING = [
   },
   {
     icon: User, title: 'What only you can do',
-    body: 'Pressing Send in Gmail, answering WhatsApp replies, LinkedIn notes and approving social weeks. These lines say “Only you”. Tick Done when you have finished; the line hides until a new name arrives.',
+    body: 'Pressing Send in Gmail, answering WhatsApp replies, LinkedIn notes, and approving social weeks and campaign emails. These lines say “Only you”. Tick Done when you have finished; the line hides until a new name arrives.',
   },
   {
     icon: ShieldCheck, title: 'Nothing is ever sent by a button',
     body: 'No button sends an email, WhatsApp or LinkedIn message, spends money or deletes anything. Emails Claude writes wait in your Gmail Drafts for you. A note you add is kept as a note, not followed as an instruction. For anything else, ask in a chat.',
   },
 ];
+
+// "Approving a campaign and its emails" (MARKETING_CAMPAIGN_MONTHS.md), in four short cards.
+const APPROVING = [
+  {
+    icon: CheckCircle2, title: '1. Approve the campaign',
+    body: 'Campaigns → Waiting for your OK shows each new campaign: who it is for, the goal, the dates and the drafted emails. Press “Approve this campaign” or “Not now”. Claude picks it up within 30 minutes while your Mac is on.',
+  },
+  {
+    icon: Mail, title: '2. Approve its emails',
+    body: 'Claude then prepares that month’s emails exactly as they will go: each person’s own email, the photo, and the day and time (India time and theirs). Read them and press “Approve content and schedule”, or “Ask for changes” with a note.',
+  },
+  {
+    icon: CalendarClock, title: '3. How they go out',
+    body: 'First emails are scheduled in Gmail ahead of their day. Each follow-up is a reply in the same thread, so it is scheduled the day before it is due, word for word, and only if the person has not replied, bounced or said no. Gmail holds about 100 scheduled emails at a time, so the Gmail agent tops up every weekday.',
+  },
+  {
+    icon: RefreshCw, title: '4. If anything changes',
+    body: 'Your OK is for exactly what you saw. An email Claude adds or changes shows “changed since your OK” and waits for a fresh OK. “Withdraw approval” stops any more scheduling. Around the 25th, next month’s emails come for your OK.',
+  },
+];
+
+function InfoCards({ cards }) {
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      {cards.map((a) => {
+        const Icon = a.icon;
+        return (
+          <div key={a.title} className="flex flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-navy-50 text-navy">
+                <Icon size={19} aria-hidden="true" />
+              </span>
+              <h3 className="text-[17px] font-semibold leading-snug text-slate-900">{a.title}</h3>
+            </div>
+            <p className="mt-2 flex-1 text-[15px] leading-relaxed text-slate-600">{a.body}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function Question({ item, forceOpen }) {
   return (
@@ -145,6 +188,7 @@ export default function Help() {
             { id: 'how-it-works', label: 'How it works' },
             { id: 'who-does-what', label: 'Who does what' },
             { id: 'asking-claude', label: 'Asking Claude' },
+            { id: 'approving-campaigns', label: 'Approving campaigns' },
             { id: 'words', label: 'Words', count: GLOSSARY.length },
             { id: 'where', label: 'Where things are' },
             { id: 'questions', label: 'Questions', count: FAQ.length },
@@ -189,6 +233,14 @@ export default function Help() {
             </div>
             <Link to="/" className="mt-3 inline-flex min-h-[44px] items-center gap-1 text-[15px] font-medium text-navy-600 hover:underline">
               See your requests to Claude on Today <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          </Section>
+
+          <Section id="approving-campaigns" title="Approving a campaign and its emails"
+            what="Two OKs: first the campaign, then each month of its emails, exactly as they will go. Nothing is scheduled before the second.">
+            <InfoCards cards={APPROVING} />
+            <Link to="/campaigns?view=ok" className="mt-3 inline-flex min-h-[44px] items-center gap-1 text-[15px] font-medium text-navy-600 hover:underline">
+              Open Campaigns → Waiting for your OK <ArrowRight size={15} aria-hidden="true" />
             </Link>
           </Section>
         </>

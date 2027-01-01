@@ -13,7 +13,8 @@
 //
 // Each action:
 //   { key, line, kind: 'claude', label, buttonTone, buttons: [{ label, tone, preset }], help, places,
-//     snapKeys,                       // marketing_snapshots keys validate() needs
+//     snapKeys,                       // marketing_snapshots keys validate() needs (also in the public part)
+//     hints?,                         // plain data for the dashboard, e.g. which statuses each button is for
 //     target: [field], inputs: [field],
 //     validate(target, inputs, snaps, ctx?) → { ok, error, facts, target, inputs }   (target/inputs cleaned)
 //     title(facts, inputs), summary(facts, inputs), targetKey(target) }
@@ -50,6 +51,10 @@ const realDay = (ymd) => {
 };
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+  'November', 'December'];
+/** '2027-01' → 'January 2027' */
+const fmtMonth = (ym) => { const [y, m] = String(ym || '').split('-').map(Number); return MONTH_NAMES[m - 1] ? `${MONTH_NAMES[m - 1]} ${y}` : String(ym || ''); };
 /** '2027-01-05' → 'Tue 5 Jan 2027' */
 function fmtDay(ymd) {
   if (!realDay(String(ymd || ''))) return String(ymd || '');
@@ -178,7 +183,8 @@ function makeValidate(action, check) {
     return { ok: true, error: null, facts: r.facts, target: t.value, inputs: i.value };
   };
 }
-const SNAP_NAMES = { kk_star: 'The stall ★ campaign figures', tenders: 'The tender figures', blog: 'The blog figures' };
+const SNAP_NAMES = { kk_star: 'The stall ★ campaign figures', tenders: 'The tender figures', blog: 'The blog figures',
+  campaign_proposals: 'The campaign plans' };
 
 /** Canonical "action:name=value,…" for de-duplicating open requests. */
 function makeTargetKey(key, fields) {
@@ -193,6 +199,17 @@ function makeTargetKey(key, fields) {
 const bouncedRow = (kk, row) => (Array.isArray(kk.stops) ? kk.stops : [])
   .find((s) => Number(s.row) === row && /bounc/i.test(String(s.reason || '')));
 const companyOr = (x, row) => cut(x && x.company, 100) || `Stall ★ row ${row}`;
+
+// Campaign plans waiting for her OK (snapshot campaign_proposals, pushed from data/outreach/campaign_proposals.json):
+//   { campaigns: [{ key, name, status: 'proposed' | 'approved' | 'not_now', lists: [{ segment, people, with_email }],
+//                   goal, window: { from, to }, touches: [{ n, channel, when, subject, purpose }], first_emails, notes }] }
+const CAMPAIGN_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const CAMPAIGN_CAN = { approve: ['proposed', 'not_now'], not_now: ['proposed'] };
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : (typeof v === 'string' && /^\d{1,6}$/.test(v.trim()) ? Number(v) : 0));
+function listNames(segments) {
+  if (segments.length <= 4) return segments.join(', ');
+  return `${segments.slice(0, 4).join(', ')} and ${segments.length - 4} more`;
+}
 
 // ─── the actions ────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -422,6 +439,86 @@ const ACTIONS = [
       return `Move "${f.topic}" from the proposed topics to the approved ones (queued to be written) in the blog queue. Nothing is published.`;
     },
   },
+
+  // 7 ─ campaigns waiting for her OK: approve / not now (MARKETING_CAMPAIGN_MONTHS.md) ─────────────────────────────
+  {
+    key: 'campaign_approve', line: 'campaigns-ok', kind: 'claude',
+    label: 'Approve this campaign', buttonTone: 'primary',
+    buttons: [{ label: 'Approve this campaign', tone: 'primary', preset: { decision: 'approve' } },
+      { label: 'Not now', tone: 'secondary', preset: { decision: 'not_now' } }],
+    places: ['Campaigns: Waiting for your OK', 'Today: campaigns waiting for your OK'],
+    help: 'Approve: Claude marks the campaign approved and prepares its first month of emails exactly as they would go, '
+      + 'for your OK under Campaigns → Waiting for your OK. Nothing is sent or scheduled until you approve that content. '
+      + 'Not now: the campaign is set aside and stops asking. You can still approve it later.',
+    hints: { statuses: { approve: [...CAMPAIGN_CAN.approve], not_now: [...CAMPAIGN_CAN.not_now] } },
+    snapKeys: ['campaign_proposals'],
+    target: [{ name: 'campaign', type: 'text', label: 'Campaign', max: 64, pattern: CAMPAIGN_RE, required: true,
+      from: 'campaign_proposals.campaigns[].key' }],
+    inputs: [
+      { name: 'decision', type: 'choice', label: 'Your decision', required: true, options: [
+        { value: 'approve', label: 'Approve this campaign',
+          hint: 'Claude prepares its first month of emails exactly as they would go, for your OK. Nothing is sent or scheduled before that.' },
+        { value: 'not_now', label: 'Not now', hint: 'Sets it aside so it stops asking. You can still approve it later.' },
+      ] },
+    ],
+    check(target, inputs, snaps, ctx) {
+      const all = Array.isArray(snaps.campaign_proposals.campaigns) ? snaps.campaign_proposals.campaigns : [];
+      const c = all.find((x) => isPlainObject(x) && String(x.key) === target.campaign);
+      if (!c) return { error: 'This campaign is not in the campaign plans from your Mac. Refresh the page.' };
+      const status = typeof c.status === 'string' ? c.status : '';
+      const name = cut(clean(c.name == null ? '' : c.name), 120) || c.key;
+      if (status === 'approved') return { error: `"${cut(name, 80)}" is already approved.` };
+      if (inputs.decision === 'not_now' && status === 'not_now') return { error: `"${cut(name, 80)}" is already set aside (Not now).` };
+      if (!CAMPAIGN_CAN[inputs.decision].includes(status)) return { error: 'This campaign is not waiting for your OK. Refresh the page.' };
+
+      const lists = (Array.isArray(c.lists) ? c.lists : []).filter(isPlainObject);
+      const segments = lists.map((l) => cut(clean(l.segment == null ? '' : l.segment), 60)).filter(Boolean);
+      // What she reads: each list's own name (e.g. "Pharma OEMs"), else its segment key.
+      const listLabels = lists.map((l) => cut(clean(l.name == null ? '' : l.name), 80)
+        || cut(clean(l.segment == null ? '' : l.segment), 60)).filter(Boolean);
+      const touches = (Array.isArray(c.touches) ? c.touches : []).filter(isPlainObject);
+      const emailTouches = touches.filter((t) => /mail/i.test(String(t.channel || ''))).length;
+      const waTouches = touches.filter((t) => /whats|\bwa\b/i.test(String(t.channel || ''))).length;
+      const w = isPlainObject(c.window) ? c.window : {};
+      const from = typeof w.from === 'string' && realDay(w.from.slice(0, 10)) ? w.from.slice(0, 10) : null;
+      const to = typeof w.to === 'string' && realDay(w.to.slice(0, 10)) ? w.to.slice(0, 10) : null;
+      const today = ctx.today || todayIST();
+      if (inputs.decision === 'approve') {
+        if (touches.length && !emailTouches) return { error: 'This campaign has no emails to prepare. Please ask in a chat.' };
+        if (to && to < today) {
+          return { error: `This campaign was planned to end on ${fmtDay(to)}, so its dates have passed. It needs new dates: please ask in a chat.` };
+        }
+      }
+      // The first month to prepare: the month it starts, or this month if it should already have started.
+      let month = null;
+      if (from) month = from.slice(0, 7) < today.slice(0, 7) ? today.slice(0, 7) : from.slice(0, 7);
+      return { facts: {
+        campaign: target.campaign, name, status, segments, list_labels: listLabels,
+        people: lists.reduce((n, l) => n + num(l.people), 0),
+        with_email: lists.reduce((n, l) => n + num(l.with_email), 0),
+        email_touches: touches.length ? emailTouches : null, whatsapp_touches: touches.length ? waTouches : null,
+        first_emails: num(c.first_emails) || null, window: { from, to }, month, month_name: month ? fmtMonth(month) : null,
+      } };
+    },
+    title: (f, inputs) => (inputs.decision === 'not_now'
+      ? `Not now: the campaign "${cut(f.name, 80)}"` : `Approve the campaign "${cut(f.name, 80)}"`),
+    summary(f, inputs) {
+      if (inputs.decision === 'not_now') {
+        return `Mark the campaign "${f.name}" as Not now in the campaign plans, so it stops asking for your OK. `
+          + 'Its plan is kept as it is, and you can still approve it later. Nothing is sent.';
+      }
+      const which = f.month_name ? `its ${f.month_name} emails` : 'its first month of emails';
+      let s = `Mark the campaign "${f.name}" approved and prepare ${which}, exactly as they would go, `
+        + 'for your OK under Campaigns → Waiting for your OK.';
+      const labels = f.list_labels && f.list_labels.length ? f.list_labels : f.segments;
+      if (f.with_email && labels.length) {
+        s += ` It is for ${f.with_email} ${f.with_email === 1 ? 'person' : 'people'} with an email `
+          + `(${labels.length === 1 ? 'list' : 'lists'}: ${listNames(labels)}).`;
+      }
+      if (f.whatsapp_touches) s += ' Its WhatsApp messages stay by hand.';
+      return `${s} Nothing is sent or scheduled until you approve that content.`;
+    },
+  },
 ];
 
 for (const a of ACTIONS) {
@@ -463,6 +560,8 @@ function publicRegistry() {
       buttons: a.buttons.map((b) => ({ label: b.label, tone: b.tone, preset: { ...b.preset }, ...(b.when ? { when: b.when } : {}) })),
       ...(a.followUpOf ? { followUpOf: { action: a.followUpOf.action, prefill: { ...a.followUpOf.prefill } } } : {}),
       help: a.help, places: [...a.places],
+      snapKeys: [...a.snapKeys],
+      ...(a.hints ? { hints: JSON.parse(JSON.stringify(a.hints)) } : {}),
       target: a.target.map(publicField),
       inputs: a.inputs.map(publicField),
     })),
@@ -498,5 +597,5 @@ module.exports = {
   getAction: (key) => BY_KEY.get(key) || null,
   snapKeysFor, publicRegistry, checkRequest,
   // helpers, exported for tests
-  _internal: { checkField, checkObject, clean, fmtDay, todayIST },
+  _internal: { checkField, checkObject, clean, fmtDay, fmtMonth, todayIST },
 };

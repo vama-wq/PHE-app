@@ -9,6 +9,9 @@ import { segmentShort } from '../../labels';
 import { dayInline, daysBetween, istDay, onDay, toTime } from './time';
 import { GMAIL, WA_TO_ANSWER, replyClassName, touchName, waClassName, enquirySource } from './words';
 import { targets } from '../../requests/actionsUi';
+import {
+  monthCounts, monthFacts, monthKeyOf, monthName, monthRows, normProposals, waitingProposals,
+} from '../campaigns/approval/data';
 
 export const URGENCY = {
   now: { name: 'Do first', tone: 'solidRed', order: 0 },
@@ -35,15 +38,17 @@ const within = (at, now, hours) => { const d = toTime(at); return !!d && now - d
 const sum = (vals) => vals.reduce((s, v) => s + (Number(v) || 0), 0);
 
 /**
+ * buildNeeds({ overview, snaps, today, now, campaignMonths, monthsError })
+ *   campaignMonths: the answer of GET /api/marketing/campaign-months (undefined while loading), monthsError: its error
  * → { lines, unavailable, alerts, macKeys }
- *   lines: [{ key, rank, urgency, count, title, why, open: { label, to | href }, more?: [{ label, to | href }],
+ *   lines: [{ key, rank, urgency, count, title, why, hint?, open: { label, to | href }, more?: [{ label, to | href }],
  *             rows?: [{ key, title, sub, to?, href?, hrefLabel?, phone?, target?, context? }], rowsNote?, info,
  *             source: 'app' | 'mac', fpKeys?: [string] }]
  *   unavailable: names of checks that could not run (data not available yet)
  *   alerts: [{ key, tone, title, text }] for things that are stopped right now
  *   macKeys: snapshot keys the lines used (for the "Updated" line)
  */
-export function buildNeeds({ overview, snaps, today, now }) {
+export function buildNeeds({ overview, snaps, today, now, campaignMonths, monthsError }) {
   const lines = [];
   const unavailable = [];
   const alerts = [];
@@ -302,6 +307,71 @@ export function buildNeeds({ overview, snaps, today, now }) {
       info: 'A topic is proposed when people already search for it and PHE could rank. "Approve" puts it next in line; "Approve and write now" also starts the blog agent, which still waits for your yes before publishing.',
     });
   } else unavailable.push('blog topics');
+
+  // 11. Campaigns drafted for her OK (snapshot 'campaign_proposals', MARKETING_CAMPAIGN_MONTHS.md) ──────────
+  // "Only you", no Done tick: the line clears by itself when she approves each one or says Not now.
+  const proposalsData = snapData(snaps.campaign_proposals);
+  const proposals = proposalsData ? normProposals(proposalsData) : [];
+  if (proposalsData) {
+    macKeys.add('campaign_proposals');
+    const waiting = waitingProposals(proposals);
+    add({
+      key: 'campaigns-ok', rank: 11, source: 'mac', urgency: 'week', count: waiting.length,
+      short: `${waiting.length} ${n1(waiting.length, 'campaign', 'campaigns')} to approve`,
+      title: n1(waiting.length, 'campaign is waiting for your OK', 'campaigns are waiting for your OK'),
+      why: 'Drafted on 29 Dec. Approve one and Claude prepares its first month of emails, exactly as they would go, for your OK. Nothing is sent before that.',
+      hint: 'This line clears by itself when you approve each one or say Not now.',
+      open: { label: 'Open Campaigns', to: '/campaigns?view=ok' },
+      rows: waiting.map((c) => ({
+        key: c.key, title: c.short,
+        sub: [c.people !== null ? `${c.people} ${n1(c.people, 'person', 'people')}` : null,
+          c.window.from ? `from ${fmtDate(c.window.from, { year: false })}` : null].filter(Boolean).join(' · '),
+        to: `/campaigns?view=ok&campaign=${encodeURIComponent(c.key)}`,
+      })),
+      info: 'Each campaign card shows who it is for, the goal, the dates and the drafted emails. Approving it only starts Claude on its emails: you approve those emails too, before anything is scheduled.',
+    });
+  } else unavailable.push('campaigns waiting for your OK');
+
+  // 12. A month of campaign emails waiting for her OK (database, GET /api/marketing/campaign-months) ─────────
+  // "Only you", no Done tick: it clears by itself when she approves the emails.
+  if (campaignMonths !== undefined) {
+    const shortOf = (m) => proposals.find((c) => c.key === String(m.campaign || ''))?.short || null;
+    const phrase = (m) => {
+      if (m.title) return String(m.title);
+      const name = shortOf(m) || String(m.campaign || 'Campaign');
+      return `${name} ${monthName(m.month, today)} emails`;
+    };
+    const waiting = monthRows(campaignMonths).map((m) => ({ m, f: monthFacts(m), c: monthCounts(m) }))
+      .filter((x) => x.f.needsYou)
+      .sort((a, b) => String(a.c.from || a.m.month || '').localeCompare(String(b.c.from || b.m.month || '')));
+    const soonest = waiting.map((x) => x.c.from).filter(Boolean).sort()[0] || null;
+    const one = waiting.length === 1 ? waiting[0] : null;
+    const emails = waiting.reduce((s, x) => s + (x.f.state === 'changed' ? (x.f.changed || 0) : (x.c.emails || 0)), 0);
+    const count = one ? (one.f.state === 'changed' ? one.f.changed : one.c.emails) || 1 : waiting.length;
+    let title = n1(waiting.length, 'month of campaign emails is waiting for your OK', 'months of campaign emails are waiting for your OK');
+    if (one) {
+      title = one.f.state === 'changed'
+        ? `${phrase(one.m)}: ${n1(one.f.changed, 'email', 'emails')} changed since your OK`
+        : `${phrase(one.m)} waiting for your OK`;
+    }
+    add({
+      key: 'campaign-months', rank: 12, source: 'app',
+      urgency: soonest && daysBetween(today, soonest) <= 2 ? 'today' : 'week',
+      count: waiting.length ? count : 0,
+      short: one ? `${phrase(one.m)} to approve` : `${waiting.length} months of emails to approve`,
+      title,
+      why: `${emails ? `${emails} ${n1(emails, 'email', 'emails')}, exactly as they would go. ` : ''}Nothing is scheduled until you approve${soonest ? `; the first goes ${onDay(soonest, today)}` : ''}.`,
+      hint: 'This line clears by itself when you approve the emails.',
+      open: { label: 'Open the emails', to: `/campaigns?view=ok&month=${encodeURIComponent(monthKeyOf((one || waiting[0] || {}).m))}` },
+      rows: one ? undefined : waiting.map((x) => ({
+        key: monthKeyOf(x.m), title: phrase(x.m),
+        sub: [x.f.state === 'changed' ? `${x.f.changed} changed since your OK` : x.c.emails !== null ? `${x.c.emails} ${n1(x.c.emails, 'email', 'emails')}` : null,
+          x.c.from ? `first ${onDay(x.c.from, today)}` : null].filter(Boolean).join(' · '),
+        to: `/campaigns?view=ok&month=${encodeURIComponent(monthKeyOf(x.m))}`,
+      })),
+      info: 'After you approve a campaign, Claude prepares each month of its emails for every person, with the photo and the send time. The Gmail agent schedules only what you approved; a changed email comes back here.',
+    });
+  } else if (monthsError && monthsError.response?.status !== 404) unavailable.push('campaign emails waiting for your OK');
 
   lines.sort((a, b) => (URGENCY[a.urgency].order - URGENCY[b.urgency].order) || (a.rank - b.rank));
   return { lines, unavailable, alerts, macKeys: [...macKeys] };

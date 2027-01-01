@@ -8,7 +8,8 @@
 //   4. What happened: a timeline for today or yesterday (?day=yesterday), filtered by kind (?show=…).
 //   5. This week: six figures with their meaning, each leading to its list.
 //   6. Coming up: key dates and the next run of every timer agent.
-// Data: /api/marketing/overview (database, live), /api/marketing/today/day (database, one day)
+// Data: /api/marketing/overview (database, live), /api/marketing/today/day (database, one day),
+// /api/marketing/campaign-months (months of campaign emails waiting for her OK)
 // and the Mac snapshots (useSnapshots; shapes in MARKETING_SNAPSHOTS.md), plus the requests to
 // Claude (/api/marketing/requests, /actions, /ticks). Nothing on this page sends a message or
 // deletes anything: an "Ask Claude" button only leaves a request for the helper on her Mac, after
@@ -131,6 +132,8 @@ export default function Today() {
   const kind = KINDS.some((k) => k.id === kindParam) ? kindParam : 'all';
   const date = dayKey === 'yesterday' ? addDays(today, -1) : today;
   const day = useApi('/marketing/today/day', { params: { date } });
+  // Months of campaign emails waiting for her OK (MARKETING_CAMPAIGN_MONTHS.md). A 404 (not on the server yet) is quiet.
+  const months = useApi('/marketing/campaign-months');
   const requests = useRequests();
 
   const greeting = greetingFor(now, user?.name);
@@ -139,25 +142,26 @@ export default function Today() {
 
   const { reload: reloadOverview } = overview;
   const { reload: reloadDay } = day;
+  const { reload: reloadMonths } = months;
   const { reload: reloadSnaps } = snaps;
   const { reload: reloadRequests } = requests;
-  const refreshAll = () => { reloadOverview(); reloadDay(); reloadSnaps(); reloadRequests(); };
+  const refreshAll = () => { reloadOverview(); reloadDay(); reloadSnaps(); reloadRequests(); reloadMonths(); };
   // Keep the page fresh while it is open: every 10 minutes, when the tab is in view.
   // (Requests to Claude refresh every minute by themselves while one is waiting.)
   useEffect(() => {
     const t = setInterval(() => {
-      if (document.visibilityState === 'visible') { reloadOverview(); reloadDay(); reloadSnaps(); reloadRequests(); }
+      if (document.visibilityState === 'visible') { reloadOverview(); reloadDay(); reloadSnaps(); reloadRequests(); reloadMonths(); }
     }, AUTO_REFRESH_MS);
     return () => clearInterval(t);
-  }, [reloadOverview, reloadDay, reloadSnaps, reloadRequests]);
+  }, [reloadOverview, reloadDay, reloadSnaps, reloadRequests, reloadMonths]);
 
   const items = snaps.items || {};
   const settled = !overview.loading && !snaps.loading;
   const ov = overview.data;
 
   const agents = useMemo(() => agentsHealth(items.agents, { now, today }), [items.agents, now, today]);
-  const built = useMemo(() => (settled ? buildNeeds({ overview: ov, snaps: items, today, now }) : null),
-    [settled, ov, items, today, now]);
+  const built = useMemo(() => (settled ? buildNeeds({ overview: ov, snaps: items, today, now, campaignMonths: months.data, monthsError: months.error }) : null),
+    [settled, ov, items, today, now, months.data, months.error]);
   // Her Done ticks hide lines; requests Claude handed back show first.
   const { view: needs, dismiss, reqs } = useNeedsView(built);
   const openRequests = requests.requests.filter((r) => r.status === 'waiting' || r.status === 'working').length;

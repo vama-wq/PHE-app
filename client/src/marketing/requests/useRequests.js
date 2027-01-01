@@ -141,7 +141,7 @@ function statusForIn(requests, actionKeys, target) {
 /** The Needs-you line an action belongs to (registry first, then the design's table). */
 export const LINE_OF_ACTION = {
   kk_sent_check: 'kk-drafts', kk_log_call: 'kk-calls', kk_find_email: 'kk-bounced', kk_use_email: 'kk-bounced',
-  tender_decide: 'tenders', blog_topic: 'blog',
+  tender_decide: 'tenders', blog_topic: 'blog', campaign_approve: 'campaigns-ok',
 };
 
 // ── Writes (each one is a note for Claude or a tick; nothing is sent anywhere) ──

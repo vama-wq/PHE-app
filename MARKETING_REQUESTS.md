@@ -77,7 +77,7 @@ Validation: ints for rows (1–9999), touch ∈ t1,t3,t4,t5,t6,t7, dates YYYY-MM
 10–13 digits (spaces/+ stripped), email = simple RFC shape ≤ 120 chars, note ≤ 300 chars with control chars
 stripped, enums exactly as listed. Unknown keys in target/inputs → 400.
 
-## The actions (v1)
+## The actions (v1, plus `campaign_approve` from 1 Jan 2027)
 
 | key | Needs-you line / where | Button | Inputs | What Claude does (summary wording, plain English) |
 |---|---|---|---|---|
@@ -87,6 +87,7 @@ stripped, enums exactly as listed. Unknown keys in target/inputs → 400.
 | `kk_use_email` | follow-up button on a done `kk_find_email` ("Use this email"), also on bounced rows ("I have a new email") | "Use this email" | `email` (prefilled from proposal, editable) | Saves the new address (old one kept in notes), restarts their campaign at the email that bounced, updates the app, and puts that email in Gmail **Drafts** (bold keywords + product photo, like every outreach draft) for her to send. |
 | `tender_decide` | `tenders` rows; Tenders page | "Go for it" / "No bid" | `decision` ∈ pursue, no_bid; `note` | pursue: records her yes in the tender register (reported/docs_received → `bid_approved`; new/maybe/asked → same status + history note "Vama said yes on the dashboard"); the next "tenders" run / tender agent acts on it and still asks before anything goes to the consultant. no_bid: `register.py set <tbid> no_bid`. |
 | `blog_topic` | `blog` rows; Website → Blog | "Approve" / "Approve and write now" / "Not this one" | `decision` ∈ approve, approve_write, decline | approve: moves the topic from `proposed` to `approved` (status queued) in data/seo/blog_queue.json. approve_write: same, then starts the blog agent (it still waits for her yes in its own chat before publishing). decline: moves it to a `declined` list so it stops showing. |
+| `campaign_approve` (added 1 Jan 2027, MARKETING_CAMPAIGN_MONTHS.md) | `campaigns-ok` line; Campaigns → Waiting for your OK (campaign cards) | "Approve this campaign" / "Not now" | `decision` ∈ approve, not_now (target `{campaign}`, checked against snapshot `campaign_proposals`) | approve: marks the campaign approved in data/outreach/campaign_proposals.json and prepares its first month of emails exactly as they would go (the month the campaign starts, or this month if it should already have started), pushed to table campaign_months for her second OK. Nothing is sent or scheduled. not_now: marks it Not now so it stops asking; it can still be approved later. |
 
 `kk_log_call` outcomes (choice values → what the summary says):
 - `interested` "Interested": marks them as a warm lead (kept apart from the cold lists), stops the automatic messages so she follows up herself, off the call list.

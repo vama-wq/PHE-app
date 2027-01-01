@@ -183,16 +183,27 @@ export function StateDetail({ m, channel, today, waitsText = {}, className }) {
 }
 
 // ── Photo ───────────────────────────────────────────────────────────────────
-/** The photo sent with a message: a thumbnail when it is a web address, else its name. */
+// A small picture carried inside the data (a campaign month's photos): base64 JPEG/PNG/WebP/GIF only.
+const DATA_THUMB = /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+/**
+ * The photo sent with a message: a thumbnail when it is a web address (or when photos[file].thumb holds a
+ * small base64 picture, as a campaign month's plan does), else its name.
+ */
 export function PhotoLine({ file, photos, none = 'No photo: text only.', className }) {
   if (!file) return <p className={cx('flex items-center gap-2 text-sm text-slate-500', className)}><ImageIcon size={16} aria-hidden="true" />{none}</p>;
   const info = photos?.[file];
-  if (/^https?:\/\//i.test(file)) {
+  const thumb = /^https?:\/\//i.test(file) ? file : (typeof info?.thumb === 'string' && DATA_THUMB.test(info.thumb) ? info.thumb : '');
+  if (thumb) {
+    const big = thumb !== file;
     return (
       <div className={cx('flex items-center gap-3', className)}>
-        <img src={file} alt={info?.label || 'Photo sent with this message'} loading="lazy"
-          className="h-20 w-20 rounded-lg object-cover ring-1 ring-slate-200" />
-        <span className="text-sm text-slate-600">{info?.label || 'Photo'}</span>
+        <img src={thumb} alt={info?.label || 'Photo sent with this message'} loading="lazy"
+          className={cx('rounded-lg object-cover ring-1 ring-slate-200', big ? 'h-28 w-28' : 'h-20 w-20')} />
+        <span className="min-w-0 break-all text-sm text-slate-600">
+          {big && <span className="block font-semibold text-slate-900">Photo attached</span>}
+          {info?.label || 'Photo'}
+        </span>
       </div>
     );
   }
