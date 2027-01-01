@@ -2946,6 +2946,50 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Campaign months table: migration failed (everything else is migrated):', e.message);
       }
 
+      // ── Debit notes: "No need to raise" (owner, 1 Jan 2027) ─────────────────
+      // The owner can close a pending debit note with a reason; "Supplier
+      // revised the bill" waits for accounts to attach the revised bill
+      // (waiting_bill), which replaces the old bill on the PO — the old bill is
+      // kept, marked CANCELLED (purchase_cancelled_bills). Own try: a failure
+      // here skips nothing else.
+      try {
+        await pool.query(`DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'purchase_debit_notes_status_check'
+                           AND pg_get_constraintdef(oid) LIKE '%not_needed%') THEN
+            ALTER TABLE purchase_debit_notes DROP CONSTRAINT IF EXISTS purchase_debit_notes_status_check;
+            ALTER TABLE purchase_debit_notes ADD CONSTRAINT purchase_debit_notes_status_check
+              CHECK (status IN ('pending', 'raised', 'waiting_bill', 'not_needed'));
+          END IF;
+        END $$`);
+        await pool.query(`ALTER TABLE purchase_debit_notes
+          ADD COLUMN IF NOT EXISTS closed_reason TEXT,
+          ADD COLUMN IF NOT EXISTS closed_note TEXT,
+          ADD COLUMN IF NOT EXISTS closed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS revised_bill_file TEXT,
+          ADD COLUMN IF NOT EXISTS revised_bill_name TEXT`);
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS purchase_cancelled_bills (
+            id              SERIAL PRIMARY KEY,
+            po_id           INTEGER NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+            invoice_no      TEXT,
+            file_path       TEXT NOT NULL,
+            original_name   TEXT,
+            original_path   TEXT,
+            marked          BOOLEAN NOT NULL DEFAULT FALSE,
+            replaced_by_file TEXT,
+            replaced_by_name TEXT,
+            debit_note_id   INTEGER,
+            item_ids        INTEGER[],
+            cancelled_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            cancelled_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )`);
+        await pool.query(`CREATE INDEX IF NOT EXISTS idx_pcb_po ON purchase_cancelled_bills(po_id)`);
+        await pool.query(`ALTER TABLE purchase_cancelled_bills ENABLE ROW LEVEL SECURITY`);
+      } catch (e) {
+        console.error('Debit notes not-needed: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {

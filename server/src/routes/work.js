@@ -100,6 +100,7 @@ function rules(role, uid) {
     add('purchases', 'sent POs awaiting receipt', `SELECT COUNT(*)::int n FROM purchase_orders WHERE status='sent'`);
     add('purchases', 'received POs with no invoice', `SELECT COUNT(*)::int n FROM purchase_orders WHERE status='received' AND invoice_file IS NULL`);
     add('purchases', 'supplier debit notes to raise', `SELECT COUNT(*)::int n FROM purchase_debit_notes WHERE status='pending'`);
+    add('purchases', 'revised supplier bills to attach', `SELECT COUNT(*)::int n FROM purchase_debit_notes WHERE status='waiting_bill'`);
   }
   if (is('owner')) {
     add('purchases', 'rate increases to approve', `SELECT COUNT(*)::int n FROM purchase_orders WHERE rate_increase_pending=TRUE`);

@@ -3,7 +3,8 @@ const { setParts, setPartsFor } = require('../lib/inventorySets');
 const { clientDb } = require('../lib/bomCorrection');
 const { getDB, logActivity } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
-const { uploadPurchaseQC, uploadPurchaseInvoice, uploadPurchaseReceive, uploadPurchaseItemQC, uploadPurchaseItemQCFields, uploadDebitNote, uploadChatAttachments, parseInvoiceOnly } = require('../middleware/upload');
+const { uploadPurchaseQC, uploadPurchaseInvoice, uploadPurchaseReceive, uploadPurchaseItemQC, uploadPurchaseItemQCFields, uploadDebitNote, uploadChatAttachments, parseInvoiceOnly, downloadFromStorage, uploadToStorage, storageFilename } = require('../middleware/upload');
+const { markCancelled } = require('../lib/cancelledBill');
 const { readInvoice } = require('../lib/invoiceReader');
 const { sameUnit, unitKey, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, intoStockQty } = require('../lib/units');
 const { createNotification } = require('./notifications');
@@ -243,6 +244,7 @@ router.get('/', authenticate, async (req, res) => {
   const pos = await getDB().all(
     `SELECT po.*, s.name as supplier_name, u.name as created_by_name,
        (SELECT COUNT(*) FROM purchase_debit_notes dn WHERE dn.po_id = po.id AND dn.status='pending') AS pending_debit_notes,
+       (SELECT COUNT(*) FROM purchase_debit_notes dn WHERE dn.po_id = po.id AND dn.status='waiting_bill') AS revised_bills_due,
        -- When the goods came and when QC passed them, line by line (owner, 5 Oct 2026)
        d.line_count, d.received_count, d.qc_count,
        d.first_received_at, d.last_received_at, d.first_qc_at, d.last_qc_at
@@ -610,11 +612,17 @@ router.get('/:id', authenticate, async (req, res) => {
     items.forEach(i => { i.rejection_photos = rej.filter(r => r.item_id === i.id); });
   }
   const debitNotes = await db.all(
-    `SELECT dn.*, poi.description AS item_description, u.name AS raised_by_name
+    `SELECT dn.*, poi.description AS item_description, u.name AS raised_by_name, cu.name AS closed_by_name
        FROM purchase_debit_notes dn
        LEFT JOIN purchase_order_items poi ON poi.id = dn.po_item_id
        LEFT JOIN users u ON u.id = dn.raised_by
+       LEFT JOIN users cu ON cu.id = dn.closed_by
       WHERE dn.po_id = $1 ORDER BY dn.id`, [req.params.id]);
+  // Bills replaced by a revised one — kept, marked CANCELLED (owner, 1 Jan 2027).
+  const cancelledBills = await db.all(
+    `SELECT b.id, b.invoice_no, b.file_path, b.original_name, b.marked, b.replaced_by_name, b.cancelled_at, u.name AS cancelled_by_name
+       FROM purchase_cancelled_bills b LEFT JOIN users u ON u.id = b.cancelled_by
+      WHERE b.po_id = $1 ORDER BY b.id`, [req.params.id]).catch(() => []);
 
   const adjustments = await db.all(
     `SELECT a.id, a.amount, a.reason, a.ref_po_id, rp.po_number AS ref_po_number, a.created_at, u.name AS created_by_name
@@ -623,7 +631,7 @@ router.get('/:id', authenticate, async (req, res) => {
        LEFT JOIN users u ON u.id = a.created_by
       WHERE a.po_id = $1 ORDER BY a.id`, [req.params.id]);
 
-  res.json({ ...po, items, material_qc: materialQc || null, debit_notes: debitNotes, adjustments,
+  res.json({ ...po, items, material_qc: materialQc || null, debit_notes: debitNotes, cancelled_bills: cancelledBills, adjustments,
     // Paid — External (someone outside the business paid it, owner 23 Nov 2026) counts as paid.
     payments, paid_cleared: Math.round((sumBy('paid_bank') + sumBy('paid_external')) * 100) / 100, paid_pending: sumBy('unpaid_bank') });
 });
@@ -1815,75 +1823,84 @@ router.post('/:id/items/:itemId/qc', authenticate, authorize('design', 'owner', 
 // taken, and the redo puts in what really came. Refused once a debit note from
 // that QC has gone to the supplier. Until it is redone the line is off
 // Payments Due (which counts QC-passed lines).
+// Shared by the owner's button and a revised supplier bill whose quantity is
+// not what QC counted (owner, 1 Jan 2027). `why` is written in the activity
+// log and the QC notice. Returns { status, error } when refused.
+async function sendQcBack(db, po, itemId, user, why = null) {
+  const moved = [];
+  let dropped = 0, item = null;
+  const refused = await db.withTransaction(async (client) => {
+    const tx = clientDb(client);
+    await client.query("SET LOCAL lock_timeout = '10s'");
+    item = await tx.get('SELECT * FROM purchase_order_items WHERE id=$1 AND po_id=$2 FOR UPDATE', [itemId, po.id]);
+    if (!item) return { status: 404, error: 'Item not found' };
+    if (!['approved', 'partial', 'rejected'].includes(item.qc_status)) return { status: 400, error: 'This item has no QC to send back' };
+    const raised = await tx.get("SELECT COUNT(*)::int AS n FROM purchase_debit_notes WHERE po_item_id=$1 AND status='raised'", [item.id]);
+    if (raised.n) return { status: 400, error: 'A debit note from this QC has already been raised to the supplier — the QC cannot be sent back.' };
+
+    // The lot this QC made: same PO and item, made the moment the QC was saved.
+    const lot = item.inventory_item_id ? await tx.get(
+      `SELECT * FROM inventory_fifo_lots
+        WHERE po_id=$1 AND item_id=$2 AND received_at BETWEEN $3::timestamptz - interval '5 seconds' AND $3::timestamptz + interval '2 minutes'
+        ORDER BY received_at LIMIT 1`, [po.id, item.inventory_item_id, item.qc_at]) : null;
+    // A set's other parts went in with it, on lots made at the same moment.
+    const parts = lot ? await setParts(tx, item.inventory_item_id) : [];
+    const partLots = parts.length ? await tx.all(
+      'SELECT * FROM inventory_fifo_lots WHERE po_id=$1 AND received_at=$2 AND item_id = ANY($3) AND id <> $4',
+      [po.id, lot.received_at, parts.map(p => p.component_item_id), lot.id]) : [];
+    for (const l of [lot, ...partLots].filter(Boolean)) {
+      const out = Number(l.qty_original) || 0;
+      const used = Math.max(0, out - (Number(l.qty_remaining) || 0));
+      await tx.run('DELETE FROM inventory_fifo_lots WHERE id=$1', [l.id]);
+      const inv = await tx.get('SELECT item_code, current_stock, unit_cost FROM inventory_items WHERE id=$1 FOR UPDATE', [l.item_id]);
+      const newStock = Math.round(((Number(inv.current_stock) || 0) - out) * 1e4) / 1e4;
+      const left = await tx.all('SELECT qty_remaining, unit_cost FROM inventory_fifo_lots WHERE item_id=$1 AND qty_remaining > 0', [l.item_id]);
+      const lq = left.reduce((a, x) => a + Number(x.qty_remaining), 0);
+      const lc = left.reduce((a, x) => a + Number(x.qty_remaining) * Number(x.unit_cost), 0);
+      await tx.run('UPDATE inventory_items SET current_stock=$1, unit_cost=$2 WHERE id=$3',
+        [newStock, lq > 0 ? Math.round((lc / lq) * 100) / 100 : inv.unit_cost, l.item_id]);
+      await tx.run(
+        `INSERT INTO inventory_transactions (item_id, transaction_type, quantity, balance_after, po_number, notes, created_by)
+         VALUES ($1,'adjustment',$2,$3,$4,$5,$6)`,
+        [l.item_id, out, newStock, po.po_number,
+         `${po.po_number} QC ${why ? 'opened again (revised bill)' : 'sent back to redo (owner)'} — the ${out} its QC put in taken back out`
+           + (used > 0 ? ` (${used} of them already used in production — that stays taken)` : ''), user.id]);
+      moved.push({ item_code: inv.item_code, qty: out, used, from: Number(inv.current_stock) || 0, to: newStock });
+    }
+    dropped = (await tx.run("DELETE FROM purchase_debit_notes WHERE po_item_id=$1 AND status='pending'", [item.id])).rowCount || 0;
+    await tx.run(
+      `UPDATE purchase_order_items SET qc_status=NULL, qc_weight_10=NULL, qc_received_qty=NULL, qc_rejected_qty=NULL, stock_qty_in=NULL, conversion_note=NULL,
+         qc_image_file=NULL, qc_image_name=NULL, qc_observations=NULL, qc_rejection_reason=NULL, qc_by=NULL, qc_at=NULL
+       WHERE id=$1`, [item.id]);
+    // A PO that had closed (received / material rejected) waits for QC again.
+    await settlePoStatus(tx, po.id);
+    return null;
+  });
+  if (refused) return refused;
+
+  const stockNote = moved.length
+    ? moved.map(m => `${m.qty} ${m.item_code} taken back out (${m.from} → ${m.to})${m.used > 0 ? `, ${m.used} of them already used in production` : ''}`).join('; ')
+    : 'nothing had gone into stock';
+  await logActivity(null, null, 'purchase_qc_sent_back',
+    `PO ${po.po_number}: QC of "${item.description}" ${why ? `opened again — ${why}` : `sent back to be done again by ${user.name || 'the owner'}`} — ${stockNote}${dropped ? `; ${dropped} pending debit note${dropped > 1 ? 's' : ''} dropped` : ''}`, user.id);
+  // Design / QC does the QC: tell them it is waiting again.
+  try {
+    const qcUsers = await db.all("SELECT id FROM users WHERE role='design' AND id != $1", [user.id]);
+    for (const u of qcUsers) await createNotification(db, { userId: u.id, type: 'purchase_qc_redo',
+      title: `QC to do again — ${po.po_number}`, body: `${item.description}: ${why ? why + ' — please count it again.' : 'the owner sent its QC back. Please do the QC again.'}`,
+      link: `/purchases/${po.id}`, sourceUserId: user.id });
+  } catch (e) { console.error('qc send-back notify failed:', e.message); }
+  return { item, moved, dropped, stockNote };
+}
+
 router.put('/:id/items/:itemId/qc-send-back', authenticate, authorize('owner'), async (req, res) => {
   try {
     const db = getDB();
     const po = await db.get('SELECT * FROM purchase_orders WHERE id=$1', [req.params.id]);
     if (!po) return res.status(404).json({ error: 'Not found' });
-    const moved = [];
-    let dropped = 0, item = null;
-    const refused = await db.withTransaction(async (client) => {
-      const tx = clientDb(client);
-      await client.query("SET LOCAL lock_timeout = '10s'");
-      item = await tx.get('SELECT * FROM purchase_order_items WHERE id=$1 AND po_id=$2 FOR UPDATE', [req.params.itemId, po.id]);
-      if (!item) return { status: 404, error: 'Item not found' };
-      if (!['approved', 'partial', 'rejected'].includes(item.qc_status)) return { status: 400, error: 'This item has no QC to send back' };
-      const raised = await tx.get("SELECT COUNT(*)::int AS n FROM purchase_debit_notes WHERE po_item_id=$1 AND status='raised'", [item.id]);
-      if (raised.n) return { status: 400, error: 'A debit note from this QC has already been raised to the supplier — the QC cannot be sent back.' };
-
-      // The lot this QC made: same PO and item, made the moment the QC was saved.
-      const lot = item.inventory_item_id ? await tx.get(
-        `SELECT * FROM inventory_fifo_lots
-          WHERE po_id=$1 AND item_id=$2 AND received_at BETWEEN $3::timestamptz - interval '5 seconds' AND $3::timestamptz + interval '2 minutes'
-          ORDER BY received_at LIMIT 1`, [po.id, item.inventory_item_id, item.qc_at]) : null;
-      // A set's other parts went in with it, on lots made at the same moment.
-      const parts = lot ? await setParts(tx, item.inventory_item_id) : [];
-      const partLots = parts.length ? await tx.all(
-        'SELECT * FROM inventory_fifo_lots WHERE po_id=$1 AND received_at=$2 AND item_id = ANY($3) AND id <> $4',
-        [po.id, lot.received_at, parts.map(p => p.component_item_id), lot.id]) : [];
-      for (const l of [lot, ...partLots].filter(Boolean)) {
-        const out = Number(l.qty_original) || 0;
-        const used = Math.max(0, out - (Number(l.qty_remaining) || 0));
-        await tx.run('DELETE FROM inventory_fifo_lots WHERE id=$1', [l.id]);
-        const inv = await tx.get('SELECT item_code, current_stock, unit_cost FROM inventory_items WHERE id=$1 FOR UPDATE', [l.item_id]);
-        const newStock = Math.round(((Number(inv.current_stock) || 0) - out) * 1e4) / 1e4;
-        const left = await tx.all('SELECT qty_remaining, unit_cost FROM inventory_fifo_lots WHERE item_id=$1 AND qty_remaining > 0', [l.item_id]);
-        const lq = left.reduce((a, x) => a + Number(x.qty_remaining), 0);
-        const lc = left.reduce((a, x) => a + Number(x.qty_remaining) * Number(x.unit_cost), 0);
-        await tx.run('UPDATE inventory_items SET current_stock=$1, unit_cost=$2 WHERE id=$3',
-          [newStock, lq > 0 ? Math.round((lc / lq) * 100) / 100 : inv.unit_cost, l.item_id]);
-        await tx.run(
-          `INSERT INTO inventory_transactions (item_id, transaction_type, quantity, balance_after, po_number, notes, created_by)
-           VALUES ($1,'adjustment',$2,$3,$4,$5,$6)`,
-          [l.item_id, out, newStock, po.po_number,
-           `${po.po_number} QC sent back to redo (owner) — the ${out} its QC put in taken back out`
-             + (used > 0 ? ` (${used} of them already used in production — that stays taken)` : ''), req.user.id]);
-        moved.push({ item_code: inv.item_code, qty: out, used, from: Number(inv.current_stock) || 0, to: newStock });
-      }
-      dropped = (await tx.run("DELETE FROM purchase_debit_notes WHERE po_item_id=$1 AND status='pending'", [item.id])).rowCount || 0;
-      await tx.run(
-        `UPDATE purchase_order_items SET qc_status=NULL, qc_weight_10=NULL, qc_received_qty=NULL, qc_rejected_qty=NULL, stock_qty_in=NULL, conversion_note=NULL,
-           qc_image_file=NULL, qc_image_name=NULL, qc_observations=NULL, qc_rejection_reason=NULL, qc_by=NULL, qc_at=NULL
-         WHERE id=$1`, [item.id]);
-      // A PO that had closed (received / material rejected) waits for QC again.
-      await settlePoStatus(tx, po.id);
-      return null;
-    });
-    if (refused) return res.status(refused.status).json({ error: refused.error });
-
-    const stockNote = moved.length
-      ? moved.map(m => `${m.qty} ${m.item_code} taken back out (${m.from} → ${m.to})${m.used > 0 ? `, ${m.used} of them already used in production` : ''}`).join('; ')
-      : 'nothing had gone into stock';
-    await logActivity(null, null, 'purchase_qc_sent_back',
-      `PO ${po.po_number}: QC of "${item.description}" sent back to be done again by ${req.user.name || 'the owner'} — ${stockNote}${dropped ? `; ${dropped} pending debit note${dropped > 1 ? 's' : ''} dropped` : ''}`, req.user.id);
-    // Design / QC does the QC: tell them it is waiting again.
-    try {
-      const qcUsers = await db.all("SELECT id FROM users WHERE role='design' AND id != $1", [req.user.id]);
-      for (const u of qcUsers) await createNotification(db, { userId: u.id, type: 'purchase_qc_redo',
-        title: `QC to do again — ${po.po_number}`, body: `${item.description}: the owner sent its QC back. Please do the QC again.`,
-        link: `/purchases/${po.id}`, sourceUserId: req.user.id });
-    } catch (e) { console.error('qc send-back notify failed:', e.message); }
-    res.json({ message: `QC sent back — ${item.description} is waiting for QC again. ${stockNote.charAt(0).toUpperCase() + stockNote.slice(1)}.`, moved, dropped });
+    const r = await sendQcBack(db, po, req.params.itemId, req.user);
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    res.json({ message: `QC sent back — ${r.item.description} is waiting for QC again. ${r.stockNote.charAt(0).toUpperCase() + r.stockNote.slice(1)}.`, moved: r.moved, dropped: r.dropped });
   } catch (err) {
     console.error('[po/qc-send-back] error:', err);
     res.status(500).json({ error: err.message || 'Could not send the QC back' });
@@ -1899,6 +1916,7 @@ router.put('/:id/debit-notes/:dnId/raise', authenticate, authorize('accounts', '
     const dn = await db.get('SELECT * FROM purchase_debit_notes WHERE id=$1 AND po_id=$2', [req.params.dnId, req.params.id]);
     if (!dn) return res.status(404).json({ error: 'Debit note not found' });
     if (dn.status === 'raised') return res.status(400).json({ error: 'This debit note is already raised' });
+    if (dn.status !== 'pending') return res.status(400).json({ error: 'This debit note was closed as not needed — the owner can reopen it.' });
     const noteNo = (req.body.note_no || '').trim();
     if (!noteNo) return res.status(400).json({ error: 'Enter the debit note number' });
     const amount = Math.round((Number(req.body.amount) > 0 ? Number(req.body.amount) : Number(dn.suggested_amount)) * 100) / 100;
@@ -1921,6 +1939,263 @@ router.put('/:id/debit-notes/:dnId/raise', authenticate, authorize('accounts', '
    }
   }
 );
+
+// ── "No need to raise" (owner, 1 Jan 2027) ───────────────────────────────────
+// The owner closes a debit note waiting to be raised, with a reason. It is
+// never deleted: it stays on the PO greyed out. "Supplier revised the bill"
+// waits for accounts to attach the revised bill (status waiting_bill); the
+// revised bill replaces the old one on every line of that bill — the old one
+// is kept, marked CANCELLED. The billed quantity and rate follow the revised
+// bill (so Payments Due does). QC opens again only for a line whose revised
+// quantity is not what QC counted.
+const DN_REASONS = {
+  revised_bill: 'Supplier revised the bill',
+  replaced: 'Supplier replaced the goods',
+  too_small: 'Amount too small to claim',
+  other: 'Other',
+};
+const txt = (v, max = 300) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const isShortNote = (dn) => /^Short against invoice/i.test(dn.notes || '');
+
+router.put('/:id/debit-notes/:dnId/not-needed', authenticate, authorize('owner'), async (req, res) => {
+  try {
+    const db = getDB();
+    const dn = await db.get(`SELECT dn.*, poi.description AS item_description FROM purchase_debit_notes dn
+      LEFT JOIN purchase_order_items poi ON poi.id = dn.po_item_id WHERE dn.id=$1 AND dn.po_id=$2`, [req.params.dnId, req.params.id]);
+    if (!dn) return res.status(404).json({ error: 'Debit note not found' });
+    if (dn.status !== 'pending') return res.status(400).json({ error: 'Only a debit note waiting to be raised can be closed.' });
+    const reason = String(req.body?.reason || '');
+    if (!DN_REASONS[reason]) return res.status(400).json({ error: 'Pick why the debit note is not needed.' });
+    const note = txt(req.body?.note);
+    if (reason === 'other' && note.length < 3) return res.status(400).json({ error: 'Say why the debit note is not needed.' });
+    const po = await db.get('SELECT id, po_number FROM purchase_orders WHERE id=$1', [dn.po_id]);
+    const waiting = reason === 'revised_bill';
+    const r = await db.run(`UPDATE purchase_debit_notes SET status=$1, closed_reason=$2, closed_note=$3, closed_by=$4, closed_at=NOW()
+      WHERE id=$5 AND status='pending'`, [waiting ? 'waiting_bill' : 'not_needed', reason, note || null, req.user.id, dn.id]);
+    if (!r.rowCount) return res.status(409).json({ error: 'The debit note just changed — refresh.' });
+    const what = `${dn.item_description || 'item'} (${Number(dn.rejected_qty)} ${isShortNote(dn) ? 'short' : 'rejected'}, ₹${Number(dn.suggested_amount) || 0})`;
+    await logActivity(null, null, 'debit_note_not_needed',
+      `${po.po_number}: debit note for ${what} — no need to raise: ${DN_REASONS[reason]}${note ? ` (${note})` : ''}${waiting ? '; waiting for accounts to attach the revised bill' : ''}`, req.user.id);
+    if (waiting) {
+      try {
+        const acc = await db.all("SELECT id FROM users WHERE role='accounts' AND id != $1", [req.user.id]);
+        for (const u of acc) {
+          await createNotification(db, { userId: u.id, type: 'revised_bill_needed', title: `Attach the revised bill — ${po.po_number}`,
+            body: `${what}: the supplier revised the bill instead of a debit note. Attach the revised bill on the debit note (PO page).`,
+            link: `/purchases/${po.id}`, sourceUserId: req.user.id });
+        }
+      } catch (e) { console.error('revised-bill notify failed:', e.message); }
+    }
+    res.json({ message: waiting ? 'Waiting for the revised bill — accounts have been told.' : 'Closed — no debit note to raise.' });
+  } catch (err) {
+    console.error('[po/debit-note not-needed] error:', err);
+    res.status(500).json({ error: err.message || 'Could not close the debit note' });
+  }
+});
+
+// Undo "No need to raise" — only until a revised bill has gone on the PO.
+router.put('/:id/debit-notes/:dnId/raise-after-all', authenticate, authorize('owner'), async (req, res) => {
+  try {
+    const db = getDB();
+    const dn = await db.get('SELECT * FROM purchase_debit_notes WHERE id=$1 AND po_id=$2', [req.params.dnId, req.params.id]);
+    if (!dn) return res.status(404).json({ error: 'Debit note not found' });
+    if (!['waiting_bill', 'not_needed'].includes(dn.status)) return res.status(400).json({ error: 'This debit note is not closed.' });
+    if (dn.revised_bill_file) return res.status(400).json({ error: 'The revised bill is already on the PO — this debit note was settled by it.' });
+    await db.run(`UPDATE purchase_debit_notes SET status='pending', closed_reason=NULL, closed_note=NULL, closed_by=NULL, closed_at=NULL WHERE id=$1`, [dn.id]);
+    const po = await db.get('SELECT po_number FROM purchase_orders WHERE id=$1', [dn.po_id]);
+    await logActivity(null, null, 'debit_note_reopened', `${po.po_number}: debit note #${dn.id} to be raised after all (was: ${DN_REASONS[dn.closed_reason] || dn.closed_reason})`, req.user.id);
+    res.json({ message: 'Back to be raised.' });
+  } catch (err) {
+    console.error('[po/debit-note reopen] error:', err);
+    res.status(500).json({ error: err.message || 'Could not reopen the debit note' });
+  }
+});
+
+// The PO's received lines on the same bill as the debit note's line.
+async function billLinesOf(db, poId, dn) {
+  const all = await db.all(`SELECT poi.*, to_char(poi.received_at, 'YYYY-MM-DD') AS received_day
+    FROM purchase_order_items poi WHERE poi.po_id=$1 AND poi.received ORDER BY poi.id`, [poId]);
+  const mine = all.find(l => l.id === dn.po_item_id);
+  if (!mine) return [];
+  const key = invoiceKey(mine);
+  return all.filter(l => invoiceKey(l) === key);
+}
+
+// What a revised quantity means for a line (see the rule above).
+function revisedOutcome(line, newQty) {
+  const oldBilled = line.billed_qty != null ? Number(line.billed_qty) : Number(line.qty);
+  const qcDone = ['approved', 'partial', 'rejected'].includes(line.qc_status);
+  const accepted = line.qc_status === 'rejected' ? 0 : Number(line.qc_received_qty) || 0;
+  const rejected = Number(line.qc_rejected_qty) || 0;
+  const arrived = accepted + rejected;
+  const near = (a, b) => Math.abs(a - b) <= weighAllowance(line.unit, b) + 1e-9;
+  const base = { id: line.id, description: line.description, unit: line.unit, old_billed: oldBilled, new_billed: newQty,
+    qc_done: qcDone, accepted: qcDone ? accepted : null, arrived: qcDone ? arrived : null };
+  if (Math.abs(newQty - oldBilled) < 1e-9) return { ...base, kind: 'same', says: 'no change on this line' };
+  if (!qcDone) return { ...base, kind: 'no_qc', says: 'QC not done yet — it checks against the revised bill' };
+  if (near(newQty, accepted)) return { ...base, kind: 'matches', says: `matches what QC passed (${accepted}) — its debit notes close` };
+  if (rejected > 0 && near(newQty, arrived)) {
+    return { ...base, kind: 'still_rejected', says: `still charges the ${rejected} rejected — a short note closes, the rejection note stays to raise` };
+  }
+  return { ...base, kind: 'qc_again', says: `QC counted ${arrived}${rejected ? ` (${accepted} passed)` : ''} — QC counts this line again` };
+}
+
+// Reads the revised bill against the lines on that bill (nothing is saved).
+router.post('/:id/debit-notes/:dnId/read-revised-bill', authenticate, authorize('owner', 'admin', 'accounts'), parseInvoiceOnly, async (req, res) => {
+  try {
+    const db = getDB();
+    const po = await db.get('SELECT po.*, s.name AS supplier_name FROM purchase_orders po LEFT JOIN suppliers s ON s.id = po.supplier_id WHERE po.id=$1', [req.params.id]);
+    const dn = po && await db.get('SELECT * FROM purchase_debit_notes WHERE id=$1 AND po_id=$2', [req.params.dnId, po.id]);
+    if (!dn) return res.status(404).json({ error: 'Debit note not found' });
+    const lines = await billLinesOf(db, po.id, dn);
+    const info = lines.map(l => ({ id: l.id, description: l.description, unit: l.unit, billed_qty: l.billed_qty != null ? Number(l.billed_qty) : Number(l.qty), rate: Number(l.rate) || 0,
+      qc_status: l.qc_status, accepted: l.qc_status === 'rejected' ? 0 : (l.qc_received_qty != null ? Number(l.qc_received_qty) : null), rejected: Number(l.qc_rejected_qty) || 0 }));
+    let read = { readable: false, notes: 'Attach the revised bill to read it.' };
+    if (req.file) {
+      try {
+        read = await readInvoice({ buffer: req.file.buffer, mimetype: req.file.mimetype, po,
+          lines: lines.map(l => ({ id: l.id, description: l.description, unit: l.unit, qty: l.billed_qty != null ? Number(l.billed_qty) : Number(l.qty), rate: l.rate })) });
+      } catch (e) { console.error('[revised bill] read failed:', e.message); read = { readable: false, notes: 'The bill could not be read just now — type the figures from it.' }; }
+    }
+    res.json({ lines: info, invoice_no: lines[0]?.invoice_no || null, read });
+  } catch (err) {
+    console.error('[po/read-revised-bill] error:', err);
+    res.status(500).json({ error: err.message || 'Could not read the bill' });
+  }
+});
+
+// Checks the figures typed from the revised bill: { error } | { value }.
+async function checkRevisedBill(db, poId, dnId, body) {
+  const po = await db.get('SELECT * FROM purchase_orders WHERE id=$1', [poId]);
+  const dn = po && await db.get('SELECT * FROM purchase_debit_notes WHERE id=$1 AND po_id=$2', [dnId, po.id]);
+  if (!dn) return { error: 'Debit note not found', status: 404 };
+  if (dn.status !== 'waiting_bill') return { error: 'This debit note is not waiting for a revised bill.' };
+  const lines = await billLinesOf(db, po.id, dn);
+  if (!lines.length) return { error: 'The line this debit note is for is not received any more.' };
+  let typed = body?.lines;
+  if (typeof typed === 'string') { try { typed = JSON.parse(typed); } catch { typed = null; } }
+  if (!Array.isArray(typed)) return { error: 'Enter each line as the revised bill shows it.' };
+  const byId = new Map(typed.map(t => [parseInt(t?.po_item_id, 10), t]));
+  const out = [];
+  for (const l of lines) {
+    const t = byId.get(l.id);
+    if (!t) return { error: `"${l.description}": enter what the revised bill shows (0 if it is not on it).` };
+    const q = t.billed_qty === '' || t.billed_qty == null ? NaN : Number(t.billed_qty);
+    if (!(q >= 0)) return { error: `"${l.description}": enter the quantity on the revised bill (0 if it is not on it).` };
+    const rate = t.rate === '' || t.rate == null ? Number(l.rate) || 0 : Number(t.rate);
+    if (!(rate >= 0)) return { error: `"${l.description}": the rate is not a number.` };
+    out.push({ line: l, qty: round6(q), rate: Math.round(rate * 1e4) / 1e4, outcome: revisedOutcome(l, round6(q)) });
+  }
+  const invoiceNo = txt(body?.invoice_no, 60) || lines[0].invoice_no || null;
+  const invoiceDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.invoice_date || '')) ? body.invoice_date : null;
+  const gst = body?.gst_percent === '' || body?.gst_percent == null ? null : Number(body.gst_percent);
+  if (gst != null && !(gst >= 0 && gst <= 28)) return { error: 'GST on the revised bill looks wrong.' };
+  const pf = body?.packaging_forwarding === '' || body?.packaging_forwarding == null ? null : Number(body.packaging_forwarding);
+  if (pf != null && !(pf >= 0)) return { error: 'Packaging & forwarding on the revised bill looks wrong.' };
+  return { value: { po, dn, lines: out, invoiceNo, invoiceDate, gst, pf } };
+}
+
+router.post('/:id/debit-notes/:dnId/revised-bill/check', authenticate, authorize('owner', 'admin', 'accounts'), async (req, res) => {
+  try {
+    const c = await checkRevisedBill(getDB(), req.params.id, req.params.dnId, req.body);
+    if (c.error) return res.status(c.status || 400).json({ error: c.error });
+    res.json({ outcomes: c.value.lines.map(l => l.outcome) });
+  } catch (err) {
+    console.error('[po/revised-bill check] error:', err);
+    res.status(500).json({ error: err.message || 'Could not check the bill' });
+  }
+});
+
+router.post('/:id/debit-notes/:dnId/revised-bill', authenticate, authorize('owner', 'admin', 'accounts'), ...uploadPurchaseInvoice, async (req, res) => {
+  try {
+    const db = getDB();
+    if (!req.file) return res.status(400).json({ error: 'Attach the revised bill.' });
+    const c = await checkRevisedBill(db, req.params.id, req.params.dnId, req.body);
+    if (c.error) return res.status(c.status || 400).json({ error: c.error });
+    const v = c.value;
+    const { po, dn } = v;
+    const newName = req.file.originalname;
+    const today = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata' }).format(new Date()).replace(/\//g, '.');
+
+    // The old bill: kept, marked CANCELLED (the original stays in storage too).
+    const first = v.lines.find(l => l.line.id === dn.po_item_id)?.line || v.lines[0].line;
+    let cancelled = { file_path: first.invoice_file, marked: false };
+    if (first.invoice_file) {
+      try {
+        const old = await downloadFromStorage(first.invoice_file);
+        const m = await markCancelled(old, first.invoice_original_name || 'bill',
+          `Cancelled ${today} — replaced by the revised bill${v.invoiceNo ? ` ${v.invoiceNo}` : ''} (${po.po_number})`);
+        if (m) cancelled = { file_path: await uploadToStorage('purchase-invoices', storageFilename(m.name), m.buffer, 'application/pdf'), marked: true };
+      } catch (e) { console.error('[revised bill] marking the old bill failed:', e.message); }
+    }
+
+    const qcAgain = [];
+    const moved = [];
+    await db.withTransaction(async (client) => {
+      const tx = clientDb(client);
+      await client.query("SET LOCAL lock_timeout = '10s'");
+      const cur = await tx.get('SELECT status FROM purchase_debit_notes WHERE id=$1 FOR UPDATE', [dn.id]);
+      if (cur?.status !== 'waiting_bill') throw Object.assign(new Error('The debit note just changed — refresh.'), { status: 409 });
+      if (first.invoice_file) {
+        await tx.run(`INSERT INTO purchase_cancelled_bills (po_id, invoice_no, file_path, original_name, original_path, marked, replaced_by_file, replaced_by_name, debit_note_id, item_ids, cancelled_by)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [po.id, first.invoice_no || null, cancelled.file_path, first.invoice_original_name || null, first.invoice_file, cancelled.marked,
+            req.file.storagePath, newName, dn.id, v.lines.map(l => l.line.id), req.user.id]);
+      }
+      if (v.gst != null && Math.abs(v.gst - (Number(po.igst_percent) || 0)) > 1e-9) {
+        await tx.run('UPDATE purchase_orders SET gst_before_bills = COALESCE(gst_before_bills, igst_percent), igst_percent=$1 WHERE id=$2', [v.gst, po.id]);
+      }
+      if (v.pf != null) await tx.run('UPDATE purchase_orders SET pf_before_bills = COALESCE(pf_before_bills, transport_charges) WHERE id=$1', [po.id]);
+      for (const l of v.lines) {
+        await tx.run(`UPDATE purchase_order_items SET invoice_file=$1, invoice_original_name=$2, invoice_no=$3, invoice_date=COALESCE($4::date, invoice_date),
+            billed_qty=$5::numeric, qty=$5::numeric, rate=$6, amount=$7, billed_pf=CASE WHEN $8::numeric IS NULL THEN billed_pf ELSE $8::numeric END WHERE id=$9`,
+          [req.file.storagePath, newName, v.invoiceNo, v.invoiceDate, l.qty, l.rate, Math.round(l.qty * l.rate * 100) / 100, v.pf, l.line.id]);
+        const k = l.outcome.kind;
+        const notes = await tx.all(`SELECT * FROM purchase_debit_notes WHERE po_item_id=$1 AND status IN ('pending', 'waiting_bill')`, [l.line.id]);
+        const settle = async (n, why) => tx.run(`UPDATE purchase_debit_notes SET status='not_needed', closed_reason='revised_bill',
+            closed_note=$1, closed_by=COALESCE(closed_by, $2), closed_at=COALESCE(closed_at, NOW()), revised_bill_file=$3, revised_bill_name=$4 WHERE id=$5`,
+          [[n.closed_note, why].filter(Boolean).join(' — '), req.user.id, req.file.storagePath, newName, n.id]);
+        const backToRaise = async (n, why) => tx.run(`UPDATE purchase_debit_notes SET status='pending', closed_reason=NULL, closed_by=NULL, closed_at=NULL,
+            closed_note=$1 WHERE id=$2`, [why, n.id]);
+        for (const n of notes) {
+          if (k === 'matches') await settle(n, `Revised bill${v.invoiceNo ? ` ${v.invoiceNo}` : ''} bills ${l.qty} — matches what QC passed`);
+          else if (k === 'qc_again') await settle(n, `Revised bill bills ${l.qty}, QC counted ${l.outcome.arrived} — QC counts again; the redo opens any debit note still needed`);
+          else if (k === 'still_rejected') {
+            if (isShortNote(n)) await settle(n, `Revised bill bills ${l.qty} — no longer short`);
+            else if (n.status === 'waiting_bill') await backToRaise(n, `The revised bill still charges the ${Number(n.rejected_qty)} rejected — raise the debit note`);
+          } else if (n.status === 'waiting_bill') {
+            await backToRaise(n, k === 'same' ? `The revised bill did not change this line (still ${l.qty}) — raise the debit note` : 'Revised bill attached before QC — raise if QC still finds it short');
+          }
+        }
+        if (k === 'qc_again') qcAgain.push(l);
+      }
+      await settleBillCharges(tx, po.id);
+      await recomputePoTotals(tx, po.id);
+      const changed = v.lines.filter(l => l.outcome.kind !== 'same').map(l => `"${l.line.description}" ${l.outcome.old_billed} → ${l.qty}${Math.abs(l.rate - Number(l.line.rate)) > 1e-9 ? ` @ ₹${l.rate}` : ''}`);
+      await tx.run(`INSERT INTO activity_log (order_id, job_card_id, activity_type, description, created_by) VALUES (NULL, NULL, 'purchase_revised_bill', $1, $2)`,
+        [`${po.po_number}: revised bill${v.invoiceNo ? ` ${v.invoiceNo}` : ''} attached (${newName}) — the old bill is kept marked CANCELLED. ${changed.length ? `Changed: ${changed.join('; ')}.` : 'No quantity changed.'}${qcAgain.length ? ` QC counts again: ${qcAgain.map(l => l.line.description).join(', ')}.` : ''}`, req.user.id]);
+    });
+
+    for (const l of qcAgain) {
+      const r = await sendQcBack(db, po, l.line.id, req.user, `the revised bill${v.invoiceNo ? ` ${v.invoiceNo}` : ''} bills ${l.qty} but QC counted ${l.outcome.arrived}`);
+      if (r.error) console.error('[revised bill] QC could not be opened again:', r.error); else moved.push(...r.moved);
+    }
+    // The owner knows what the revised bill did.
+    try {
+      const owners = await db.all("SELECT id FROM users WHERE role='owner' AND id != $1", [req.user.id]);
+      for (const u of owners) {
+        await createNotification(db, { userId: u.id, type: 'revised_bill_attached', title: `Revised bill on ${po.po_number}`,
+          body: v.lines.filter(l => l.outcome.kind !== 'same').map(l => `${l.line.description}: ${l.outcome.says}`).join(' · ') || 'No quantity changed — the debit note is back to be raised.',
+          link: `/purchases/${po.id}`, sourceUserId: req.user.id });
+      }
+    } catch (e) { console.error('revised-bill notify failed:', e.message); }
+    res.json({ message: 'Revised bill attached — the old bill is kept, marked CANCELLED.', outcomes: v.lines.map(l => l.outcome), marked: cancelled.marked });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('[po/revised-bill] error:', err);
+    res.status(500).json({ error: err.message || 'Could not attach the revised bill' });
+  }
+});
 
 router.get('/last-rate/:itemId', authenticate, async (req, res) => {
   // The last rate in the unit asked for (default: the item's own unit) — a

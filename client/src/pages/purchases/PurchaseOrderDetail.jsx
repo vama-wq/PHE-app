@@ -706,7 +706,7 @@ export default function PurchaseOrderDetail() {
       )}
 
       {/* ── Debit Notes (rejected material → supplier; screen only) ── */}
-      {canManagePO && po.debit_notes?.length > 0 && (
+      {canManagePO && (po.debit_notes?.length > 0 || po.cancelled_bills?.length > 0) && (
         <div className="mt-6 card p-5 no-print">
           <h3 className="font-semibold text-gray-900 text-sm flex items-center gap-2 mb-3">
             <FileText size={16} className="text-red-500" /> Debit Notes
@@ -717,12 +717,29 @@ export default function PurchaseOrderDetail() {
             )}
           </h3>
           <div className="space-y-3">
-            {po.debit_notes.map(dn => (
-              <DebitNoteRow key={dn.id} poId={id} dn={dn}
+            {(po.debit_notes || []).map(dn => (
+              <DebitNoteRow key={dn.id} poId={id} dn={dn} role={user?.role}
                 photos={(po.items.find(i => i.id === dn.po_item_id)?.rejection_photos) || []}
                 onDone={load} />
             ))}
           </div>
+          {/* Bills replaced by a revised one — kept, marked CANCELLED (owner, 1 Jan 2027) */}
+          {po.cancelled_bills?.length > 0 && (
+            <div className="mt-4 border-t border-gray-100 pt-3">
+              <div className="text-xs text-gray-500 uppercase tracking-wide mb-1.5">Cancelled bills</div>
+              <div className="space-y-1">
+                {po.cancelled_bills.map(b => (
+                  <div key={b.id} className="text-sm flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-bold bg-red-100 text-red-700 rounded px-1.5 py-0.5">CANCELLED</span>
+                    <a className="text-brand-600 hover:underline" href={`/uploads/${b.file_path}`} target="_blank" rel="noopener noreferrer">
+                      {b.invoice_no ? `Bill ${b.invoice_no}` : 'Bill'} — {b.original_name || 'file'}
+                    </a>
+                    <span className="text-xs text-gray-500">replaced by {b.replaced_by_name || 'the revised bill'} · {fmtDate(b.cancelled_at)}{b.cancelled_by_name ? ` · ${b.cancelled_by_name}` : ''}{!b.marked ? ' · (could not be stamped — the original file)' : ''}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1959,9 +1976,23 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
 
 // One debit note per rejected item: accounts enters the note number (amount
 // pre-filled from rejected qty × rate + GST, editable), optionally uploads the
-// sent document, and marks it Raised.
-function DebitNoteRow({ poId, dn, photos, onDone }) {
+// sent document, and marks it Raised. The owner can say "No need to raise"
+// with a reason (1 Jan 2027); "Supplier revised the bill" waits for accounts
+// to attach the revised bill.
+const DN_REASONS = [
+  ['revised_bill', 'Supplier revised the bill'],
+  ['replaced', 'Supplier replaced the goods'],
+  ['too_small', 'Amount too small to claim'],
+  ['other', 'Other'],
+];
+const DN_REASON_LABEL = Object.fromEntries(DN_REASONS);
+
+function DebitNoteRow({ poId, dn, photos, role, onDone }) {
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [reason, setReason] = useState('');
+  const [why, setWhy] = useState('');
+  const [attaching, setAttaching] = useState(false);
   const [noteNo, setNoteNo] = useState('');
   const [amount, setAmount] = useState(String(dn.suggested_amount ?? ''));
   const [notes, setNotes] = useState('');
@@ -1972,6 +2003,8 @@ function DebitNoteRow({ poId, dn, photos, onDone }) {
   // A note opened because the supplier billed more than QC counted (owner,
   // 3 Oct 2026) — not a rejection; its lines are spelled out in dn.notes.
   const isShort = /^Short against invoice/i.test(dn.notes || '');
+  const isOwner = role === 'owner';
+  const canAttach = ['owner', 'admin', 'accounts'].includes(role);
 
   const raise = async () => {
     if (!noteNo.trim()) return setError('Enter the debit note number');
@@ -1986,12 +2019,31 @@ function DebitNoteRow({ poId, dn, photos, onDone }) {
       onDone();
     } catch (e) { setError(e.response?.data?.error || 'Failed'); setSaving(false); }
   };
+  const close = async () => {
+    if (!reason) return setError('Pick why it is not needed');
+    if (reason === 'other' && why.trim().length < 3) return setError('Say why it is not needed');
+    setSaving(true); setError('');
+    try { await api.put(`/purchase-orders/${poId}/debit-notes/${dn.id}/not-needed`, { reason, note: why }); onDone(); }
+    catch (e) { setError(e.response?.data?.error || 'Failed'); setSaving(false); }
+  };
+  const reopen = async () => {
+    if (!window.confirm('Raise this debit note after all? It goes back to accounts to raise.')) return;
+    setSaving(true); setError('');
+    try { await api.put(`/purchase-orders/${poId}/debit-notes/${dn.id}/raise-after-all`); onDone(); }
+    catch (e) { setError(e.response?.data?.error || 'Failed'); setSaving(false); }
+  };
+
+  const tone = dn.status === 'raised' ? 'bg-green-50 border-green-200'
+    : dn.status === 'not_needed' ? 'bg-gray-50 border-gray-200 text-gray-500'
+    : dn.status === 'waiting_bill' ? 'bg-amber-50 border-amber-200'
+    : 'bg-red-50/50 border-red-200';
+  const closedBy = [DN_REASON_LABEL[dn.closed_reason] || dn.closed_reason, dn.closed_by_name, dn.closed_at && fmtDate(dn.closed_at)].filter(Boolean).join(' · ');
 
   return (
-    <div className={`rounded-lg border px-3 py-2.5 ${dn.status === 'raised' ? 'bg-green-50 border-green-200' : 'bg-red-50/50 border-red-200'}`}>
+    <div className={`rounded-lg border px-3 py-2.5 ${tone}`}>
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="text-sm">
-          <span className="font-medium text-gray-800">{dn.item_description || (isShort ? 'Billed more than received' : 'Item')}</span>
+          <span className={`font-medium ${dn.status === 'not_needed' ? 'text-gray-500 line-through decoration-gray-300' : 'text-gray-800'}`}>{dn.item_description || (isShort ? 'Billed more than received' : 'Item')}</span>
           <span className="text-xs text-gray-500 ml-2">{isShort ? 'short' : 'rejected qty'} <b>{dn.rejected_qty}</b> · suggested {inr(dn.suggested_amount)}</span>
           {photos.map((p, i) => (
             <a key={p.id} className="text-xs text-brand-600 hover:underline ml-2" href={`/uploads/${p.file_path}`} target="_blank" rel="noopener noreferrer">photo {i + 1}</a>
@@ -2002,14 +2054,50 @@ function DebitNoteRow({ poId, dn, photos, onDone }) {
             ✓ {dn.note_no} · {inr(dn.amount)} · {fmtDate(dn.raised_at)}{dn.raised_by_name ? ` · ${dn.raised_by_name}` : ''}
             {dn.file_path && <a className="text-brand-600 hover:underline ml-1.5" href={`/uploads/${dn.file_path}`} target="_blank" rel="noopener noreferrer">document</a>}
           </span>
-        ) : !open ? (
-          <button className="btn-primary btn-sm text-xs" onClick={() => setOpen(true)}>Raise Debit Note</button>
+        ) : dn.status === 'not_needed' ? (
+          <span className="text-xs font-semibold text-gray-600 flex items-center gap-2">
+            Not needed — {closedBy}
+            {dn.revised_bill_file && <a className="text-brand-600 hover:underline font-normal" href={`/uploads/${dn.revised_bill_file}`} target="_blank" rel="noopener noreferrer">revised bill</a>}
+            {isOwner && !dn.revised_bill_file && <button className="btn-ghost btn-sm text-xs" disabled={saving} onClick={reopen}>Raise after all</button>}
+          </span>
+        ) : dn.status === 'waiting_bill' ? (
+          <span className="text-xs font-semibold text-amber-800 flex items-center gap-2">
+            Waiting for the revised bill — {closedBy}
+            {canAttach && !attaching && <button className="btn-primary btn-sm text-xs" onClick={() => setAttaching(true)}>Attach the revised bill</button>}
+            {isOwner && <button className="btn-ghost btn-sm text-xs" disabled={saving} onClick={reopen}>Raise after all</button>}
+          </span>
+        ) : !open && !closing ? (
+          <span className="flex gap-2">
+            {isOwner && <button className="btn-secondary btn-sm text-xs" onClick={() => { setClosing(true); setError(''); }}>No need to raise</button>}
+            <button className="btn-primary btn-sm text-xs" onClick={() => setOpen(true)}>Raise Debit Note</button>
+          </span>
         ) : null}
       </div>
       {isShort && dn.notes && (
         <p className="text-xs text-gray-600 mt-1">{dn.notes}</p>
       )}
-      {dn.status !== 'raised' && open && (
+      {dn.closed_note && dn.status !== 'raised' && <p className="text-xs text-gray-600 mt-1">{dn.closed_note}</p>}
+      {dn.status === 'pending' && closing && (
+        <div className="mt-3 border-t border-red-100 pt-3 space-y-2">
+          <div className="text-xs text-gray-600">Why is no debit note needed?</div>
+          <div className="flex flex-wrap gap-2">
+            {DN_REASONS.map(([k, label]) => (
+              <button key={k} type="button" className={`btn-sm text-xs ${reason === k ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setReason(k)}>{label}</button>
+            ))}
+          </div>
+          {reason === 'revised_bill' && <p className="text-xs text-amber-800">Accounts will be asked to attach the revised bill. It replaces the old bill, which is kept marked CANCELLED.</p>}
+          <input className="input text-sm" value={why} onChange={e => setWhy(e.target.value)} placeholder={reason === 'other' ? 'Say why (needed)' : 'Note (optional)'} />
+          {error && <p className="text-red-600 text-xs">{error}</p>}
+          <div className="flex gap-2">
+            <button className="btn-secondary btn-sm text-xs flex-1" onClick={() => setClosing(false)} disabled={saving}>Cancel</button>
+            <button className="btn-primary btn-sm text-xs flex-1" onClick={close} disabled={saving || !reason}>{saving ? 'Saving…' : 'No need to raise'}</button>
+          </div>
+        </div>
+      )}
+      {dn.status === 'waiting_bill' && attaching && (
+        <RevisedBillForm poId={poId} dn={dn} onCancel={() => setAttaching(false)} onDone={onDone} />
+      )}
+      {dn.status === 'pending' && open && (
         <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-red-100 pt-3">
           <div>
             <label className="label text-xs">Debit note no. <span className="text-red-500">*</span></label>
@@ -2034,6 +2122,105 @@ function DebitNoteRow({ poId, dn, photos, onDone }) {
           </div>
         </div>
       )}
+      {error && !closing && !open && <p className="text-red-600 text-xs mt-1">{error}</p>}
+    </div>
+  );
+}
+
+// Accounts attach the supplier's revised bill: the app reads it, accounts check
+// each line, the app says what it will do, then it goes on the PO.
+function RevisedBillForm({ poId, dn, onCancel, onDone }) {
+  const [file, setFile] = useState(null);
+  const [reading, setReading] = useState(false);
+  const [info, setInfo] = useState(null);          // { lines, invoice_no, read }
+  const [rows, setRows] = useState({});            // id → { qty, rate }
+  const [head, setHead] = useState({ invoice_no: '', invoice_date: '', gst_percent: '', packaging_forwarding: '' });
+  const [outcomes, setOutcomes] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const read = async (f) => {
+    setFile(f); setOutcomes(null); setError('');
+    if (!f) return;
+    setReading(true);
+    try {
+      const fd = new FormData(); fd.append('invoice', f);
+      const r = await uploadApi.post(`/purchase-orders/${poId}/debit-notes/${dn.id}/read-revised-bill`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      const d = r.data; const rd = d.read || {};
+      setInfo(d);
+      const got = new Map((rd.lines || []).map(l => [Number(l.po_item_id), l]));
+      // A line the revised bill does not show is 0 once the bill was read; blank when it was not.
+      setRows(Object.fromEntries(d.lines.map(l => {
+        const g = got.get(l.id);
+        return [l.id, { qty: g && g.billed_qty != null ? String(g.billed_qty) : rd.readable ? '0' : '', rate: g && g.rate != null ? String(g.rate) : String(l.rate) }];
+      })));
+      setHead({ invoice_no: rd.invoice_no || d.invoice_no || '', invoice_date: rd.invoice_date || '', gst_percent: rd.gst_percent != null ? String(rd.gst_percent) : '', packaging_forwarding: rd.packaging_forwarding != null ? String(rd.packaging_forwarding) : '' });
+    } catch (e) { setError(e.response?.data?.error || 'Could not read the bill — type the figures.'); }
+    setReading(false);
+  };
+  const body = () => ({ ...head, lines: (info?.lines || []).map(l => ({ po_item_id: l.id, billed_qty: rows[l.id]?.qty ?? '', rate: rows[l.id]?.rate ?? '' })) });
+  const check = async () => {
+    setError(''); setSaving(true);
+    try { const r = await api.post(`/purchase-orders/${poId}/debit-notes/${dn.id}/revised-bill/check`, body()); setOutcomes(r.data.outcomes); }
+    catch (e) { setError(e.response?.data?.error || 'Could not check'); }
+    setSaving(false);
+  };
+  const save = async () => {
+    setError(''); setSaving(true);
+    try {
+      const fd = new FormData();
+      fd.append('invoice', file);
+      const b = body();
+      Object.entries(b).forEach(([k, v]) => fd.append(k, k === 'lines' ? JSON.stringify(v) : v));
+      await uploadApi.post(`/purchase-orders/${poId}/debit-notes/${dn.id}/revised-bill`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      onDone();
+    } catch (e) { setError(e.response?.data?.error || 'Could not attach the bill'); setSaving(false); }
+  };
+  const tone = { same: 'text-gray-500', no_qc: 'text-gray-600', matches: 'text-green-700', still_rejected: 'text-amber-800', qc_again: 'text-red-700' };
+
+  return (
+    <div className="mt-3 border-t border-amber-200 pt-3 space-y-3">
+      <FileUpload onFile={read} accept=".pdf,.jpg,.jpeg,.png" label="The supplier's revised bill" />
+      {reading && <p className="text-xs text-gray-500 flex items-center gap-1"><Loader2 size={12} className="animate-spin" /> Reading the bill…</p>}
+      {info && (
+        <>
+          {info.read?.notes && <p className="text-xs text-gray-600">{info.read.notes}</p>}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <div><label className="label text-xs">Bill no.</label><input className="input text-sm" value={head.invoice_no} onChange={e => { setHead(h => ({ ...h, invoice_no: e.target.value })); setOutcomes(null); }} /></div>
+            <div><label className="label text-xs">Bill date</label><input className="input text-sm" type="date" value={head.invoice_date} onChange={e => { setHead(h => ({ ...h, invoice_date: e.target.value })); setOutcomes(null); }} /></div>
+            <div><label className="label text-xs">GST %</label><input className="input text-sm" type="number" step="any" value={head.gst_percent} onChange={e => { setHead(h => ({ ...h, gst_percent: e.target.value })); setOutcomes(null); }} placeholder="as before" /></div>
+            <div><label className="label text-xs">P&F ₹</label><input className="input text-sm" type="number" step="any" value={head.packaging_forwarding} onChange={e => { setHead(h => ({ ...h, packaging_forwarding: e.target.value })); setOutcomes(null); }} placeholder="as before" /></div>
+          </div>
+          <div className="overflow-x-auto"><table className="w-full text-sm bg-white border border-gray-200 rounded-lg">
+            <thead className="bg-gray-50 text-xs text-gray-500"><tr>
+              <th className="text-left px-2 py-1">Line on this bill</th><th className="px-2 py-1 text-right">Old bill</th><th className="px-2 py-1 text-right">QC passed</th>
+              <th className="px-2 py-1 w-28">Revised qty</th><th className="px-2 py-1 w-24">Rate ₹</th>
+            </tr></thead>
+            <tbody>{info.lines.map(l => {
+              const o = outcomes?.find(x => x.id === l.id);
+              return (
+                <tr key={l.id} className="border-t border-gray-100 align-top">
+                  <td className="px-2 py-1">{l.description}{o && <div className={`text-[11px] ${tone[o.kind] || ''}`}>{o.says}</div>}</td>
+                  <td className="px-2 py-1 text-right tabular-nums">{l.billed_qty} {l.unit}</td>
+                  <td className="px-2 py-1 text-right tabular-nums">{l.accepted == null ? '—' : l.accepted}{l.rejected ? <span className="text-xs text-red-600"> ({l.rejected} rej.)</span> : null}</td>
+                  <td className="px-2 py-1"><input className="input text-sm py-1" type="number" step="any" min="0" value={rows[l.id]?.qty ?? ''} placeholder="0 if not on it"
+                    onChange={e => { setRows(p => ({ ...p, [l.id]: { ...p[l.id], qty: e.target.value } })); setOutcomes(null); }} /></td>
+                  <td className="px-2 py-1"><input className="input text-sm py-1" type="number" step="any" min="0" value={rows[l.id]?.rate ?? ''}
+                    onChange={e => { setRows(p => ({ ...p, [l.id]: { ...p[l.id], rate: e.target.value } })); setOutcomes(null); }} /></td>
+                </tr>
+              );
+            })}</tbody>
+          </table></div>
+          <p className="text-xs text-gray-500">The revised bill replaces the old one on these lines — the old one is kept, marked CANCELLED. Payments Due follows the revised bill. QC opens again only for a line whose quantity is not what QC counted.</p>
+        </>
+      )}
+      {error && <p className="text-red-600 text-xs">{error}</p>}
+      <div className="flex gap-2">
+        <button className="btn-secondary btn-sm text-xs flex-1" onClick={onCancel} disabled={saving}>Cancel</button>
+        {!outcomes
+          ? <button className="btn-primary btn-sm text-xs flex-1" onClick={check} disabled={saving || !info || !file}>{saving ? 'Checking…' : 'Check'}</button>
+          : <button className="btn-primary btn-sm text-xs flex-1" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Attach the revised bill'}</button>}
+      </div>
     </div>
   );
 }

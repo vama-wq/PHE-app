@@ -182,6 +182,11 @@ export default function PurchaseOrderList() {
                       DN ×{po.pending_debit_notes}
                     </span>
                   )}
+                  {Number(po.revised_bills_due) > 0 && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 ml-1" title="Supplier revised the bill — accounts to attach it">
+                      New bill ×{po.revised_bills_due}
+                    </span>
+                  )}
                 </td>
                 {['owner', 'admin'].includes(user?.role) && (
                   <td className="table-cell text-center">
