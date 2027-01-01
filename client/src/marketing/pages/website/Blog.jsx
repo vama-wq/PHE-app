@@ -1,7 +1,13 @@
 // Website & SEO → "Blog": topics waiting for her OK, approved topics, and published articles.
-// Read-only: approving happens in a chat with Claude (approval from the dashboard comes later).
-import { CheckCircle2, Hourglass, MessageSquare, PenLine, Search } from 'lucide-react';
+// Each waiting topic has "Approve" / "Approve and write now" / "Not this one" (requests/): a confirm
+// box first, then Claude updates the blog list on her Mac. Nothing here changes the website: the
+// blog agent publishes only after her yes in its own chat. Until the server lists these actions,
+// the old way shows (copy the approval words into a chat).
+import { Bot, CheckCircle2, Hourglass, MessageSquare, PenLine, Search } from 'lucide-react';
 import { Callout, CopyButton, Empty, Freshness, Section, cx, fmtDate, fmtNum, fmtRel, plural } from '../../ui';
+import { RowActions } from '../../requests/RequestBits';
+import useRequests from '../../requests/useRequests';
+import { ROW_BUTTONS, targets } from '../../requests/actionsUi';
 import { ExtLink } from './bits';
 import { dmyToIso, fmtPos, googlePage, plainNote, samePath, siteUrl } from './data';
 
@@ -43,6 +49,7 @@ function Keyword({ value }) {
 }
 
 export default function Blog({ blog, blogError, blogUpdatedAt, seo }) {
+  const canAsk = useRequests().ready;
   if (!blog) {
     return (
       <Section title="Blog" what="Topic ideas from the SEO report, the topics you approved, and the articles live on phe.co.in."
@@ -77,9 +84,17 @@ export default function Blog({ blog, blogError, blogUpdatedAt, seo }) {
       info="The SEO report suggests topics from real Google searches. Nothing is written until you approve a topic, and nothing goes on the website until you say yes to the finished article."
       actions={<Freshness at={blogUpdatedAt} />}
     >
-      <Callout tone="info" icon={MessageSquare} title="To approve a topic, tell Claude in a chat which one" className="mb-5">
-        Approving from this dashboard comes later. The Copy button under each idea copies a ready sentence you can paste into the chat.
-      </Callout>
+      {canAsk ? (
+        <Callout tone="info" icon={Bot} title="Approve a topic right here" className="mb-5">
+          Press Approve, check what Claude will do, and say yes. Claude picks it up within 30 minutes while your Mac is on.
+          &ldquo;Approve and write now&rdquo; also starts the blog agent. Nothing goes on phe.co.in until you say yes to the finished
+          article in the blog agent&apos;s chat.
+        </Callout>
+      ) : (
+        <Callout tone="info" icon={MessageSquare} title="To approve a topic, tell Claude in a chat which one" className="mb-5">
+          The Copy button under each idea copies a ready sentence you can paste into the chat.
+        </Callout>
+      )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <Column icon={Hourglass} tone="attention" title="Waiting for your OK" count={blog.counts?.proposed ?? proposed.length}
@@ -93,8 +108,11 @@ export default function Blog({ blog, blogError, blogUpdatedAt, seo }) {
               )}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] text-slate-500">{t.proposed_on ? `Suggested ${fmtDate(t.proposed_on)}` : 'Suggested by the SEO report'}</span>
-                <CopyButton text={`Please approve this blog topic: "${t.topic}"`} label="Copy approval words" />
+                {!canAsk && <CopyButton text={`Please approve this blog topic: "${t.topic}"`} label="Copy approval words" />}
               </div>
+              {canAsk && (
+                <RowActions buttons={ROW_BUTTONS.blog} target={targets.blog(t)} name={t.topic} context="Blog topic idea" className="mt-3" />
+              )}
             </TopicCard>
           )) : (
             <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-[15px] text-slate-500">
@@ -113,7 +131,7 @@ export default function Blog({ blog, blogError, blogUpdatedAt, seo }) {
             </TopicCard>
           )) : (
             <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-[15px] text-slate-500">
-              Nothing approved right now. When you approve a topic in a chat, it shows here until the Blog agent writes it.
+              Nothing approved right now. When you approve a topic, it shows here until the Blog agent writes it.
             </p>
           )}
         </Column>

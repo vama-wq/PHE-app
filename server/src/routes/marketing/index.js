@@ -10,6 +10,8 @@
 //   GET /api/marketing/overview   → database figures for the dashboard (lib/marketingOverview.js)
 //   GET /api/marketing/search?q=  → { items: [...up to 12 leads], more } by company, person, email or phone
 //   /api/marketing/<tab>/*         → today, leads, campaigns, website, social, tenders (one file each)
+//   /api/marketing/actions, /requests*, /ticks*  → "Ask Claude to do this" buttons and Done ticks (./requests.js,
+//        registry in lib/marketingActions.js, design MARKETING_REQUESTS.md)
 const router = require('express').Router();
 const zlib = require('zlib');
 const { getDB } = require('../../db');
@@ -88,6 +90,9 @@ router.get('/search', safe(async (req, res) => {
     LIMIT ${SEARCH_LIMIT + 1}`, [like, phoneLike, `${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`]);
   res.json({ items: rows.slice(0, SEARCH_LIMIT), more: rows.length > SEARCH_LIMIT });
 }));
+
+// "Ask Claude to do this": fixed actions the owner hands to the agent on her Mac, and her Done ticks.
+router.use(require('./requests'));
 
 // One sub-router per tab. Each tab's builder edits only its own file.
 router.use('/today', require('./today'));

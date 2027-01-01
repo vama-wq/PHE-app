@@ -2867,6 +2867,52 @@ async function initDB(retries = 20, delayMs = 10000) {
         }
         console.log('Default users seeded. Password: PHE@2024 (all users must change on first login)');
       }
+
+      // ── "Ask Claude to do this" (owner, 1 Jan 2027; MARKETING_REQUESTS.md) ──────────────────────────────
+      // marketing_requests: fixed actions the owner asks from the marketing dashboard; an agent on her Mac
+      // does them and writes back the result. marketing_ticks: her "Done" ticks on lines only she can do.
+      // Kept LAST and in its own try: every other migration has run by now, and a failure here is only
+      // logged (it never sends initDB into its retry loop). No foreign keys. The partial unique index lets
+      // only one open (waiting/working) request per target in, so two quick presses make one request.
+      // The RLS sweep above runs before these tables exist on the first start, so RLS is turned on here.
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS marketing_requests (
+            id           SERIAL PRIMARY KEY,
+            kind         TEXT NOT NULL DEFAULT 'claude',
+            action       TEXT NOT NULL,
+            target       JSONB NOT NULL DEFAULT '{}'::jsonb,
+            target_key   TEXT NOT NULL,
+            inputs       JSONB NOT NULL DEFAULT '{}'::jsonb,
+            title        TEXT NOT NULL,
+            summary      TEXT NOT NULL,
+            status       TEXT NOT NULL DEFAULT 'waiting',
+            result       TEXT,
+            proposal     JSONB,
+            requested_by INTEGER,
+            requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            picked_at    TIMESTAMPTZ,
+            done_at      TIMESTAMPTZ,
+            updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          )`);
+        await pool.query(`CREATE INDEX IF NOT EXISTS marketing_requests_status_idx ON marketing_requests (status, requested_at)`);
+        await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS marketing_requests_open_target_idx
+                            ON marketing_requests (target_key) WHERE status IN ('waiting', 'working')`);
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS marketing_ticks (
+            id          SERIAL PRIMARY KEY,
+            line_key    TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            ticked_by   INTEGER,
+            ticked_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (line_key, fingerprint)
+          )`);
+        await pool.query(`ALTER TABLE marketing_requests ENABLE ROW LEVEL SECURITY`);
+        await pool.query(`ALTER TABLE marketing_ticks ENABLE ROW LEVEL SECURITY`);
+      } catch (e) {
+        console.error('Marketing requests tables: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {

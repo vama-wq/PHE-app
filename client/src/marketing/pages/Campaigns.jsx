@@ -2,8 +2,9 @@
 //   stall  — Khadya Khurak · met at stall ★, the only campaign running (default)
 //   gmail  — one-to-one Gmail outreach to the cold lists (all on hold since 29 Dec)
 //   lists  — every other list, its statuses and whether a campaign is approved
-// READ ONLY. No send, export or "mark sent" buttons of any kind: the agents send, and the owner
-// approves campaigns in a chat. Helpers live in ./campaigns/.
+// No send, export or "mark sent" buttons of any kind: the agents send, and the owner approves
+// campaigns in a chat. The only buttons that do something ask Claude (requests/): "Log this call"
+// and the bounce fixes, each after a confirm box; they never send a message. Helpers: ./campaigns/.
 import { useEffect, useState } from 'react';
 import { ListChecks, Mail, Megaphone, RefreshCw } from 'lucide-react';
 import { useApi } from '../api';
@@ -94,8 +95,9 @@ export default function Campaigns() {
       </div>
 
       <p className="border-t border-slate-200 pt-4 text-sm text-slate-500">
-        This page only shows figures. Nothing here sends a message: the agents send the stall ★ campaign, you press Send on
-        drafts in Gmail, and new campaigns are approved in a chat with Claude.
+        Nothing here sends a message: the agents send the stall ★ campaign, you press Send on drafts in Gmail, and new
+        campaigns are approved in a chat with Claude. The &ldquo;Ask Claude&rdquo; buttons only leave a request that Claude picks up
+        within 30 minutes while your Mac is on.
         {otherCount !== undefined && view !== 'lists' && ` ${fmtNum(otherCount)} other lists are under "Other lists".`}
       </p>
     </Page>

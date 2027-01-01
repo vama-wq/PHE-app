@@ -1,13 +1,18 @@
 // Today (/marketing): the owner's landing page, the answer to "what needs me now?".
 //   1. Greeting, today's date and one line on how things stand.
-//   2. Needs you today: ONE ranked list, each line with an Open button (Gmail or a dashboard page).
+//   2. Needs you today: ONE ranked list, each line with an Open button (Gmail or a dashboard page),
+//      who can do it ("Claude can do this" buttons, or "Only you" with a Done tick on some lines),
+//      and any request Claude handed back ("Claude needs you") at the top.
+//   2b. Your requests to Claude: what she asked Claude to do from the dashboard (requests/).
 //   3. Your agents: a compact strip of who ran on time.
 //   4. What happened: a timeline for today or yesterday (?day=yesterday), filtered by kind (?show=…).
 //   5. This week: six figures with their meaning, each leading to its list.
 //   6. Coming up: key dates and the next run of every timer agent.
 // Data: /api/marketing/overview (database, live), /api/marketing/today/day (database, one day)
-// and the Mac snapshots (useSnapshots; shapes in MARKETING_SNAPSHOTS.md). Read only: nothing on
-// this page sends, changes or deletes anything.
+// and the Mac snapshots (useSnapshots; shapes in MARKETING_SNAPSHOTS.md), plus the requests to
+// Claude (/api/marketing/requests, /actions, /ticks). Nothing on this page sends a message or
+// deletes anything: an "Ask Claude" button only leaves a request for the helper on her Mac, after
+// she has read what Claude will do and pressed Yes, and a Done tick only hides a line.
 import { useEffect, useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useApi } from '../api';
@@ -28,6 +33,9 @@ import { KINDS, buildTimeline } from './today/timelineData';
 import { buildWeek } from './today/week';
 import { addDays, fmtLongDate, fmtTime, istHour } from './today/time';
 import { ISRAEL_TRIP } from './today/words';
+import useNeedsView from '../requests/useNeedsView';
+import useRequests from '../requests/useRequests';
+import RequestsPanel from '../requests/RequestsPanel';
 
 const AUTO_REFRESH_MS = 10 * 60 * 1000;
 const STALE_MS = 3 * 3600 * 1000;
@@ -49,11 +57,12 @@ function greetingFor(now, name) {
 function stateSentence({ needs, agents, macAt, now, today }) {
   const bits = [];
   if (needs) {
-    const n = needs.lines.length;
+    const back = (needs.claudeNeeds || []).length;
+    const n = needs.lines.length + back;
     if (!n) bits.push(needs.unavailable.length ? 'Nothing needs you in the figures that are in; some have not arrived yet.' : 'Nothing needs you right now.');
     else {
-      const f = needs.lines[0];
-      bits.push(n === 1 ? `1 thing needs you today: ${f.short}.` : `${n} things need you today, starting with ${f.short}.`);
+      const first = back ? 'a request Claude handed back to you' : needs.lines[0].short;
+      bits.push(n === 1 ? `1 thing needs you today: ${first}.` : `${n} things need you today, starting with ${first}.`);
     }
   }
   if (agents) {
@@ -72,13 +81,14 @@ function stateSentence({ needs, agents, macAt, now, today }) {
 
 const NAV_ITEMS = [
   { id: 'needs', label: 'Needs you' },
+  { id: 'requests', label: 'Your requests to Claude' },
   { id: 'agents', label: 'Agents' },
   { id: 'happened', label: 'What happened' },
   { id: 'week', label: 'This week' },
   { id: 'coming', label: 'Coming up' },
 ];
 
-function JumpNav({ needsCount }) {
+function JumpNav({ needsCount, openRequests }) {
   const go = (id) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -97,6 +107,9 @@ function JumpNav({ needsCount }) {
               {n.label}
               {n.id === 'needs' && needsCount > 0 && (
                 <span className="tabular rounded-full bg-accent px-2 text-[13px] leading-5 text-white">{needsCount}</span>
+              )}
+              {n.id === 'requests' && openRequests > 0 && (
+                <span className="tabular rounded-full bg-sky-100 px-2 text-[13px] leading-5 text-sky-800">{openRequests}</span>
               )}
             </button>
           </li>
@@ -118,6 +131,7 @@ export default function Today() {
   const kind = KINDS.some((k) => k.id === kindParam) ? kindParam : 'all';
   const date = dayKey === 'yesterday' ? addDays(today, -1) : today;
   const day = useApi('/marketing/today/day', { params: { date } });
+  const requests = useRequests();
 
   const greeting = greetingFor(now, user?.name);
   // Page sets the tab title from its title; the greeting is not a good tab name.
@@ -126,22 +140,27 @@ export default function Today() {
   const { reload: reloadOverview } = overview;
   const { reload: reloadDay } = day;
   const { reload: reloadSnaps } = snaps;
-  const refreshAll = () => { reloadOverview(); reloadDay(); reloadSnaps(); };
+  const { reload: reloadRequests } = requests;
+  const refreshAll = () => { reloadOverview(); reloadDay(); reloadSnaps(); reloadRequests(); };
   // Keep the page fresh while it is open: every 10 minutes, when the tab is in view.
+  // (Requests to Claude refresh every minute by themselves while one is waiting.)
   useEffect(() => {
     const t = setInterval(() => {
-      if (document.visibilityState === 'visible') { reloadOverview(); reloadDay(); reloadSnaps(); }
+      if (document.visibilityState === 'visible') { reloadOverview(); reloadDay(); reloadSnaps(); reloadRequests(); }
     }, AUTO_REFRESH_MS);
     return () => clearInterval(t);
-  }, [reloadOverview, reloadDay, reloadSnaps]);
+  }, [reloadOverview, reloadDay, reloadSnaps, reloadRequests]);
 
   const items = snaps.items || {};
   const settled = !overview.loading && !snaps.loading;
   const ov = overview.data;
 
   const agents = useMemo(() => agentsHealth(items.agents, { now, today }), [items.agents, now, today]);
-  const needs = useMemo(() => (settled ? buildNeeds({ overview: ov, snaps: items, today, now }) : null),
+  const built = useMemo(() => (settled ? buildNeeds({ overview: ov, snaps: items, today, now }) : null),
     [settled, ov, items, today, now]);
+  // Her Done ticks hide lines; requests Claude handed back show first.
+  const { view: needs, dismiss, reqs } = useNeedsView(built);
+  const openRequests = requests.requests.filter((r) => r.status === 'waiting' || r.status === 'working').length;
   const timeline = useMemo(() => buildTimeline({ date, dayData: day.data, snaps: items }), [date, day.data, items]);
   const week = useMemo(() => buildWeek({ overview: ov, snaps: items, today, now }), [ov, items, today, now]);
   const coming = useMemo(() => buildDates({ overview: ov, snaps: items, today }), [ov, items, today]);
@@ -164,13 +183,13 @@ export default function Today() {
       )}
     >
       <div className="-mt-4">
-        <JumpNav needsCount={needs?.lines.length || 0} />
+        <JumpNav needsCount={needs ? needs.lines.length + (needs.claudeNeeds || []).length : 0} openRequests={openRequests} />
       </div>
 
       {/* ── Needs you today ─────────────────────────────────────────────── */}
       <Section id="needs" title="Needs you today"
-        what="One list, most urgent first. Open takes you straight to the place to act."
-        info="Worked out from the app's records and the figures your Mac sends every 30 minutes. Lines with nothing to do are hidden. Nothing on this page sends a message.">
+        what="One list, most urgent first. Open takes you straight to the place to act. Where it says “Claude can do this”, press the button, check what Claude will do, and say yes."
+        info="Worked out from the app's records and the figures your Mac sends every 30 minutes. Lines with nothing to do are hidden. “Only you” lines have a Done tick that hides them until a new name arrives. Nothing on this page sends a message.">
         {overview.error && (
           <ErrorBox className="mb-3" error={overview.error} onRetry={reloadOverview}
             title="Could not load the app's figures (social posts, LinkedIn)" />
@@ -185,8 +204,15 @@ export default function Today() {
             <p className="text-sm text-slate-500">Social posts and LinkedIn come straight from the app, so they are always current.</p>
           </div>
         )}>
-          {needs ? <NeedsList needs={needs} /> : <Loading label="Checking what needs you…" rows={4} />}
+          {needs ? <NeedsList needs={needs} reqs={reqs} onDismiss={dismiss} /> : <Loading label="Checking what needs you…" rows={4} />}
         </Card>
+      </Section>
+
+      {/* ── Your requests to Claude ─────────────────────────────────────── */}
+      <Section id="requests" title="Your requests to Claude"
+        what="What you asked Claude to do from this dashboard: waiting ones first, then the last 14 days, with what Claude did."
+        info="A helper on your Mac checks for new requests every 30 minutes, 11 am to 8 pm, Monday to Saturday, while the Mac is on. It does only what the request said, and never sends an email, WhatsApp or LinkedIn message. You can cancel a request until Claude starts it.">
+        <RequestsPanel />
       </Section>
 
       {/* ── Your agents (compact) ───────────────────────────────────────── */}

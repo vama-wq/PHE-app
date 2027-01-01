@@ -868,8 +868,11 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, side 
   );
 }
 
-/** Small centred box for a question ("Mark as replied?"). footer holds the buttons. */
-export function Dialog({ open, onClose, title, children, footer }) {
+/**
+ * Small centred box for a question ("Mark as replied?"). footer holds the buttons.
+ * A long body scrolls inside the box (the title and the buttons stay in view). width: a max-w class.
+ */
+export function Dialog({ open, onClose, title, children, footer, width = 'max-w-md' }) {
   const panel = useRef(null);
   const hid = useId();
   useOverlay(open, onClose, panel);
@@ -878,14 +881,14 @@ export function Dialog({ open, onClose, title, children, footer }) {
     <div className="fixed inset-0 z-50 flex items-end justify-center p-3 sm:items-center">
       <div className="mkt-fade absolute inset-0 bg-slate-900/40" onClick={onClose} aria-hidden="true" />
       <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={title ? hid : undefined} tabIndex={-1}
-        className="mkt-pop relative w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl outline-none">
+        className={cx('mkt-pop relative flex max-h-[calc(100dvh-1.5rem)] w-full flex-col rounded-2xl bg-white p-5 shadow-2xl outline-none', width)}>
         {title && <h2 id={hid} className="pr-10 text-[19px] font-semibold text-slate-900">{title}</h2>}
         <button type="button" onClick={onClose} aria-label="Close"
           className="absolute right-2 top-2 inline-flex h-11 w-11 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100">
           <X size={20} aria-hidden="true" />
         </button>
-        <div className="mt-2 text-[15px] text-slate-700">{children}</div>
-        {footer && <div className="mt-5 flex flex-wrap justify-end gap-2">{footer}</div>}
+        <div className="-mx-5 mt-2 min-h-0 overflow-y-auto px-5 text-[15px] text-slate-700">{children}</div>
+        {footer && <div className="mt-5 flex shrink-0 flex-wrap justify-end gap-2">{footer}</div>}
       </div>
     </div>,
     document.body,

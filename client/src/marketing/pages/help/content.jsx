@@ -226,17 +226,34 @@ export const FAQ = [
     ),
   },
   {
+    id: 'ask-claude',
+    q: 'What happens when I press an “Ask Claude” button?',
+    a: (
+      <>
+        <p>
+          A box opens that shows exactly what Claude will do. Press &ldquo;Yes, ask Claude&rdquo; and a helper on your Mac picks it up
+          within 30 minutes (11 am to 8 pm, Monday to Saturday, while the Mac is on). The item then shows &ldquo;Claude is on
+          it&rdquo;, and &ldquo;Done&rdquo; with what was done. You can cancel while it is still waiting.
+        </p>
+        <p className="mt-2">
+          No button sends an email, WhatsApp or LinkedIn message, spends money or deletes anything. Emails Claude writes wait in
+          your Gmail Drafts for you to press Send.
+        </p>
+      </>
+    ),
+    link: { to: '/', label: 'See your requests on Today' },
+  },
+  {
     id: 'approve-blog',
     q: 'How do I approve a blog topic?',
     a: (
       <ol className="list-decimal space-y-1 pl-5">
-        <li>The Monday SEO report suggests topics. They show on Website &amp; SEO as waiting for your yes.</li>
-        <li>In the Claude app, open Scheduled → the blog agent → Run now.</li>
-        <li>It lists the suggested topics in its chat. Tell it which one to approve.</li>
-        <li>It writes the article and shows it to you. It goes on phe.co.in only after you reply &ldquo;yes&rdquo;.</li>
+        <li>The Monday SEO report suggests topics. They show on Website &amp; SEO → Blog, and on Today, as waiting for your yes.</li>
+        <li>Press Approve (or &ldquo;Approve and write now&rdquo;) under the topic, check what Claude will do, and say yes.</li>
+        <li>The blog agent writes the article and shows it to you. It goes on phe.co.in only after you reply &ldquo;yes&rdquo; in its chat.</li>
       </ol>
     ),
-    link: { to: '/website', label: 'See suggested topics' },
+    link: { to: '/website?view=blog', label: 'See suggested topics' },
   },
   {
     id: 'approve-social',
@@ -255,11 +272,17 @@ export const FAQ = [
     id: 'approve-bid',
     q: 'How do I decide on a tender?',
     a: (
-      <p>
-        Type &lsquo;tenders&rsquo; in a Claude chat: it reads the new alerts, forwards the ones PHE can make to the GEM &amp; TENDER
-        group, and saves the papers that come back. The tender agent then researches them and shows you a bid / no-bid report
-        in its own chat. You answer there, and it prepares the bid papers only for the tenders you approve.
-      </p>
+      <>
+        <p>
+          Type &lsquo;tenders&rsquo; in a Claude chat: it reads the new alerts, forwards the ones PHE can make to the GEM &amp; TENDER
+          group, and saves the papers that come back. The tender agent then researches them and shows you a bid / no-bid report
+          in its own chat. It prepares the bid papers only for the tenders you approve.
+        </p>
+        <p className="mt-2">
+          You can also answer on the Tenders page or on Today: press &ldquo;Go for it&rdquo; or &ldquo;No bid&rdquo; under a tender. Claude
+          records your answer in the tender register, and the tender agent still asks you before anything goes to the consultant.
+        </p>
+      </>
     ),
     link: { to: '/tenders', label: 'See tenders' },
   },
@@ -275,7 +298,8 @@ export const FAQ = [
     a: (
       <p>
         No. WhatsApp and Zoho campaigns are stopped, so there are no send buttons, and nothing is ever deleted from this
-        dashboard. Deletes are done in a chat with Claude, with a backup made first.
+        dashboard. The &ldquo;Ask Claude&rdquo; buttons never send or delete either. Deletes are done in a chat with Claude, with a
+        backup made first.
       </p>
     ),
   },

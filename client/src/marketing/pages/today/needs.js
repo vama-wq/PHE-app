@@ -1,10 +1,14 @@
 // "Needs you today": one ranked list built from the database overview (/api/marketing/overview)
 // and the Mac snapshots (MARKETING_SNAPSHOTS.md). A line with nothing to do is left out.
-// Nothing here sends anything: every "Open" goes to Gmail or to a dashboard page.
+// Nothing here sends anything: every "Open" goes to Gmail or to a dashboard page, and the
+// "Ask Claude" buttons (requests/actionsUi.js) only leave a note for the helper on her Mac.
+// Rows Claude can act on carry a `target` (requests/actionsUi.js → targets); lines she ticks
+// "Done" carry `fpKeys`, one stable key per name, so a new name brings the line back.
 import { fmtDate } from '../../ui';
 import { segmentShort } from '../../labels';
 import { dayInline, daysBetween, istDay, onDay, toTime } from './time';
 import { GMAIL, WA_TO_ANSWER, replyClassName, touchName, waClassName, enquirySource } from './words';
+import { targets } from '../../requests/actionsUi';
 
 export const URGENCY = {
   now: { name: 'Do first', tone: 'solidRed', order: 0 },
@@ -33,7 +37,8 @@ const sum = (vals) => vals.reduce((s, v) => s + (Number(v) || 0), 0);
 /**
  * → { lines, unavailable, alerts, macKeys }
  *   lines: [{ key, rank, urgency, count, title, why, open: { label, to | href }, more?: [{ label, to | href }],
- *             rows?: [{ key, title, sub, to?, href?, hrefLabel?, phone? }], rowsNote?, info, source: 'app' | 'mac' }]
+ *             rows?: [{ key, title, sub, to?, href?, hrefLabel?, phone?, target?, context? }], rowsNote?, info,
+ *             source: 'app' | 'mac', fpKeys?: [string] }]
  *   unavailable: names of checks that could not run (data not available yet)
  *   alerts: [{ key, tone, title, text }] for things that are stopped right now
  *   macKeys: snapshot keys the lines used (for the "Updated" line)
@@ -68,15 +73,17 @@ export function buildNeeds({ overview, snaps, today, now }) {
       count: soon.length,
       short: `${soon.length} ${n1(soon.length, 'tender', 'tenders')} closing soon`,
       title: n1(soon.length, 'tender closes within 5 days with no decision yet', 'tenders close within 5 days with no decision yet'),
-      why: first ? `Say bid or no bid before it closes, or the chance is lost. The first one closes ${onDay(first.end_date, today)}.` : '',
+      why: first ? `Say Go for it or No bid before it closes, or the chance is lost. The first one closes ${onDay(first.end_date, today)}.` : '',
       open: { label: 'Open Tenders', to: '/tenders' },
       rows: soon.map((t) => ({
         key: t.id,
         title: t.buyer || 'Buyer not recorded',
         sub: [t.items, `Closes ${onDay(t.end_date, today)}${t.end_time ? ` at ${t.end_time}` : ''}`, tenderStatusName(t.status)].filter(Boolean).join(' · '),
-        to: '/tenders',
+        to: `/tenders?id=${encodeURIComponent(t.id)}`,
+        target: targets.tender(t),
+        context: `Tender ${t.id} · closes ${onDay(t.end_date, today)}`,
       })),
-      info: 'Tender alerts the tender agent saved. "No decision yet" means nobody has said bid or no bid. The tender agent only researches and prepares; you decide.',
+      info: 'Tender alerts the tender agent saved. "No decision yet" means nobody has said bid or no bid. Your Go for it or No bid is saved in the tender register; the tender agent still asks you before anything goes to the consultant.',
     });
   } else unavailable.push('tenders');
 
@@ -126,6 +133,8 @@ export function buildNeeds({ overview, snaps, today, now }) {
         sub: [`Tier ${c.tier}`, `after ${touchName(c.touch)}`, `call ${c.due === c.due_by ? dayInline(c.due, today) : `${dayInline(c.due, today)} or ${dayInline(c.due_by, today)}`}`].filter(Boolean).join(' · '),
         phone: c.phone || null,
         badge: c.due_by && c.due_by < today ? 'Late' : c.due && c.due <= today ? 'Today' : null,
+        target: targets.kkCall(c),
+        context: `Tier ${c.tier} · after ${touchName(c.touch)}`,
       })),
       info: 'Tier A visitors are called after touch 1, Tier B after touch 4. The list shows everyone messaged in the last 2 days who has not stopped.',
     });
@@ -135,10 +144,13 @@ export function buildNeeds({ overview, snaps, today, now }) {
       key: 'kk-bounced', rank: 7, source: 'mac', urgency: 'week', count: bounced.length,
       short: `${bounced.length} bounced ${n1(bounced.length, 'email', 'emails')} to fix`,
       title: n1(bounced.length, 'stall ★ email bounced', 'stall ★ emails bounced'),
-      why: 'The address did not work, so the campaign stopped for them. Find a correct email, or call them instead.',
+      why: 'The address did not work, so the campaign stopped for them. Claude can look for a correct email on their own website, or you can give a new one.',
       open: { label: 'Open Campaigns', to: '/campaigns' },
-      rows: bounced.map((s, i) => ({ key: `${s.row}-${i}`, title: s.company || `Row ${s.row}`, sub: `Bounced ${s.at ? fmtDate(istDay(s.at) || s.at, { year: false }) : ''}`.trim() })),
-      info: 'A bounce means the email came back undelivered. Fixing the address happens in a chat, where the old one is kept as a backup.',
+      rows: bounced.map((s, i) => ({
+        key: `${s.row}-${i}`, title: s.company || `Row ${s.row}`, sub: `Bounced ${s.at ? fmtDate(istDay(s.at) || s.at, { year: false }) : ''}`.trim(),
+        target: targets.kkRow(s), context: 'Their email bounced',
+      })),
+      info: 'A bounce means the email came back undelivered. Claude only looks on the company\'s own website and published listings and never guesses. A new address replaces the old one, which is kept in the notes.',
     });
 
     const ws = kk.wa_stop || {};
@@ -175,6 +187,7 @@ export function buildNeeds({ overview, snaps, today, now }) {
       why: 'A buyer asked, and the enquiries agent wrote the answer. Check it and press Send in Gmail.',
       open: { label: 'Open Gmail Drafts', href: GMAIL.drafts },
       rows,
+      fpKeys: rows.map((r) => r.key),
       info: 'Enquiries from the last 3 days where the agent left a draft in Gmail. The agent never sends anything itself.',
     });
   } else unavailable.push('enquiries');
@@ -185,14 +198,14 @@ export function buildNeeds({ overview, snaps, today, now }) {
     if (replies && Array.isArray(replies.entries)) {
       macKeys.add('replies');
       rows = replies.entries.filter((r) => r.has_draft && within(r.at, now, 24 * 7)).map((r, i) => ({
-        key: `${r.prospect_id || r.company}-${r.at}-${i}`, title: r.company || 'Company not recorded',
+        key: `${r.prospect_id || r.company}-${r.at}-${i}`, fp: `${r.prospect_id || r.company}-${r.at}`, title: r.company || 'Company not recorded',
         sub: [r.list ? segmentShort(r.list) : null, replyClassName(r.class), r.summary].filter(Boolean).join(' · '),
         to: r.prospect_id ? `/leads?id=${r.prospect_id}` : null,
       }));
     } else if (gmail && Array.isArray(gmail.reply_drafts_7d)) {
       macKeys.add('gmail');
       rows = gmail.reply_drafts_7d.map((r, i) => ({
-        key: `${r.company}-${i}`, title: r.company || 'Company not recorded',
+        key: `${r.company}-${i}`, fp: `${r.company}-${r.at || r.summary || ''}`, title: r.company || 'Company not recorded',
         sub: [r.list ? segmentShort(r.list) : null, replyClassName(r.class), r.summary].filter(Boolean).join(' · '),
       }));
     }
@@ -205,6 +218,7 @@ export function buildNeeds({ overview, snaps, today, now }) {
         open: { label: 'Open Gmail Drafts', href: GMAIL.drafts },
         more: [{ label: 'See the replies in Gmail', href: GMAIL.replies }],
         rows,
+        fpKeys: rows.map((r) => r.fp),
         info: 'Replies from the last 7 days that the replies agent sorted and answered with a draft. It never sends anything itself.',
       });
     } else unavailable.push('email replies');
@@ -214,7 +228,7 @@ export function buildNeeds({ overview, snaps, today, now }) {
   if (wa && Array.isArray(wa.entries)) {
     macKeys.add('wa_replies');
     const rows = wa.entries.filter((e) => WA_TO_ANSWER.includes(e.class) && within(e.at, now, 48)).map((e, i) => ({
-      key: `${e.prospect_id || e.customer_id || i}-${e.at}`, title: e.company || 'Name not recorded',
+      key: `${e.prospect_id || e.customer_id || i}-${e.at}`, fp: `${e.prospect_id || e.customer_id || e.company}-${e.at}`, title: e.company || 'Name not recorded',
       sub: [waClassName(e.class), e.gist].filter(Boolean).join(' · '),
       to: e.prospect_id ? `/leads?id=${e.prospect_id}` : null,
     }));
@@ -225,6 +239,7 @@ export function buildNeeds({ overview, snaps, today, now }) {
       why: 'Leads showed interest or asked something on WhatsApp in the last 2 days. Answer them in WhatsApp yourself; some may already have your answer.',
       open: { label: 'Open Leads', to: '/leads' },
       rows,
+      fpKeys: rows.map((r) => r.fp),
       info: 'Found by the WhatsApp replies agent, which only reads a private copy of your chats and never opens or sends WhatsApp. Counted: replies sorted as "interested", "asked a question" or "stall ★ visitor replied".',
     });
   } else unavailable.push('WhatsApp replies');
@@ -264,6 +279,8 @@ export function buildNeeds({ overview, snaps, today, now }) {
       short: `${thanks + invites} LinkedIn ${title.replace(/^LinkedIn /, '').replace(/ (due|ready for today)$/, '')}`,
       why: parts.join(' '),
       open: { label: 'Open Social & LinkedIn', to: '/social' },
+      // No names here: the tick covers today's numbers, so tomorrow's invites show again.
+      fpKeys: [`${today}|thanks:${thanks}|invites:${invites}`],
       info: 'You send these yourself on LinkedIn; the LinkedIn agent only finds people and writes the notes. The limits keep your account safe.',
     });
   } else unavailable.push('LinkedIn');
@@ -275,13 +292,14 @@ export function buildNeeds({ overview, snaps, today, now }) {
       key: 'blog', rank: 10, source: 'mac', urgency: 'later', count: blog.proposed.length,
       short: `${blog.proposed.length} blog ${n1(blog.proposed.length, 'topic', 'topics')} to approve`,
       title: n1(blog.proposed.length, 'blog topic is waiting for your OK', 'blog topics are waiting for your OK'),
-      why: 'Ideas from the weekly SEO report. Say yes to one in a chat with the blog agent, and it writes the article for you to check.',
-      open: { label: 'Open Website & SEO', to: '/website' },
+      why: 'Ideas from the weekly SEO report. Approve one here and the blog agent writes it; nothing goes on the website until you say yes to the finished article.',
+      open: { label: 'Open Website & SEO', to: '/website?view=blog' },
       rows: blog.proposed.map((t, i) => ({
         key: `${i}-${t.topic}`, title: t.topic,
         sub: [t.target_keyword ? `Search words: "${t.target_keyword}"` : null, t.why, t.proposed_on ? `suggested ${fmtDate(t.proposed_on, { year: false })}` : null].filter(Boolean).join(' · '),
+        target: targets.blog(t), context: 'Blog topic idea',
       })),
-      info: 'A topic is proposed when people already search for it and PHE could rank. Approving happens in a chat; this page only shows where things stand.',
+      info: 'A topic is proposed when people already search for it and PHE could rank. "Approve" puts it next in line; "Approve and write now" also starts the blog agent, which still waits for your yes before publishing.',
     });
   } else unavailable.push('blog topics');
 

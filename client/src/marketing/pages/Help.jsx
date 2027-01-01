@@ -2,7 +2,7 @@
 // used on the dashboard, where things are, and common questions. Static content; the search
 // box (?q=) filters the words, places and questions. Deep links: /help#word-touch, /help#q-old-numbers.
 import { Children, isValidElement, useMemo } from 'react';
-import { ArrowRight, ChevronDown, MessageCircleQuestion } from 'lucide-react';
+import { ArrowRight, Bot, ChevronDown, Clock, MessageCircleQuestion, ShieldCheck, User } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Button, Callout, CopyButton, Empty, Page, SearchBox, Section, cx, useQueryParam,
@@ -73,6 +73,26 @@ function Place({ p }) {
   );
 }
 
+// "Asking Claude to do things": the Ask Claude buttons in four short cards.
+const ASKING = [
+  {
+    icon: Bot, title: 'What the button does',
+    body: 'Lines marked “Claude can do this” have a button. It opens a box that shows exactly what Claude will do and asks anything Claude needs, for a call how it went. Press “Yes, ask Claude” to hand it over, or Cancel.',
+  },
+  {
+    icon: Clock, title: 'When Claude does it',
+    body: 'A helper on your Mac checks every 30 minutes, 11 am to 8 pm, Monday to Saturday, while the Mac is on. The item shows “Claude is on it”, then “Done” with what was done, or “Needs you” with why. You can cancel while it is waiting.',
+  },
+  {
+    icon: User, title: 'What only you can do',
+    body: 'Pressing Send in Gmail, answering WhatsApp replies, LinkedIn notes and approving social weeks. These lines say “Only you”. Tick Done when you have finished; the line hides until a new name arrives.',
+  },
+  {
+    icon: ShieldCheck, title: 'Nothing is ever sent by a button',
+    body: 'No button sends an email, WhatsApp or LinkedIn message, spends money or deletes anything. Emails Claude writes wait in your Gmail Drafts for you. A note you add is kept as a note, not followed as an instruction. For anything else, ask in a chat.',
+  },
+];
+
 function Question({ item, forceOpen }) {
   return (
     <details id={`q-${item.id}`} open={forceOpen || undefined}
@@ -124,6 +144,7 @@ export default function Help() {
           <JumpNav links={[
             { id: 'how-it-works', label: 'How it works' },
             { id: 'who-does-what', label: 'Who does what' },
+            { id: 'asking-claude', label: 'Asking Claude' },
             { id: 'words', label: 'Words', count: GLOSSARY.length },
             { id: 'where', label: 'Where things are' },
             { id: 'questions', label: 'Questions', count: FAQ.length },
@@ -146,6 +167,29 @@ export default function Help() {
           <Section id="who-does-what" title="Who does what"
             what="The agents prepare and record. Anything that goes out, costs money or needs a decision stays with you.">
             <WhoDoesWhat />
+          </Section>
+
+          <Section id="asking-claude" title="Asking Claude to do things"
+            what="Some red lines on Today, and some rows on Campaigns, Tenders and Website, have a button that hands the job to Claude.">
+            <div className="grid gap-4 sm:grid-cols-2">
+              {ASKING.map((a) => {
+                const Icon = a.icon;
+                return (
+                  <div key={a.title} className="flex flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                    <div className="flex items-center gap-2.5">
+                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-navy-50 text-navy">
+                        <Icon size={19} aria-hidden="true" />
+                      </span>
+                      <h3 className="text-[17px] font-semibold leading-snug text-slate-900">{a.title}</h3>
+                    </div>
+                    <p className="mt-2 flex-1 text-[15px] leading-relaxed text-slate-600">{a.body}</p>
+                  </div>
+                );
+              })}
+            </div>
+            <Link to="/" className="mt-3 inline-flex min-h-[44px] items-center gap-1 text-[15px] font-medium text-navy-600 hover:underline">
+              See your requests to Claude on Today <ArrowRight size={15} aria-hidden="true" />
+            </Link>
           </Section>
         </>
       )}
@@ -186,6 +230,7 @@ export default function Help() {
 
       <Callout tone="info" title="Still not sure?" className={cx(searching && total === 0 && 'hidden')}>
         Ask in a chat with Claude. Anything that sends, deletes or changes a setting is always done there, with your yes.
+        The dashboard&apos;s &ldquo;Ask Claude&rdquo; buttons cover only a few fixed jobs and never send anything.
       </Callout>
     </Page>
   );

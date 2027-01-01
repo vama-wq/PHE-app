@@ -8,6 +8,7 @@ import { Factory, LogOut, Menu, Search, X } from 'lucide-react';
 import { NAV, navFor } from './nav';
 import { useAuth } from './auth';
 import GlobalSearch from './GlobalSearch';
+import { AskClaudeProvider } from './requests/AskClaude';
 import { Button, Drawer, Loading, cx, fmtDate } from './ui';
 
 function Brand({ compact = false }) {
@@ -151,7 +152,10 @@ export default function Layout() {
         <main id="main" tabIndex={-1} className="flex-1 outline-none">
           <PageBoundary key={location.pathname}>
             <Suspense fallback={<div className="mx-auto max-w-page px-4 py-8 sm:px-6 lg:px-8"><Loading label="Opening the page…" rows={4} /></div>}>
-              <Outlet />
+              {/* The "Ask Claude to do this" dialog, for any page's action buttons. */}
+              <AskClaudeProvider>
+                <Outlet />
+              </AskClaudeProvider>
             </Suspense>
           </PageBoundary>
         </main>

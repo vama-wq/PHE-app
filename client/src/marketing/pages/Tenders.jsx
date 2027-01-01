@@ -1,6 +1,9 @@
 // Tenders: every tender in the register (snapshot `tenders`, MARKETING_SNAPSHOTS.md) — buyer,
 // items, closing date, value, portal, what was decided and why, and the folder on the Mac.
-// Read-only. Filters live in the address: ?status=<status|open>&q=<words>; ?id=<tender id> opens one.
+// Filters live in the address: ?status=<status|open>&q=<words>; ?id=<tender id> opens one.
+// A tender still waiting for her answer has "Go for it" / "No bid" buttons (requests/): each opens a
+// confirm box, then Claude records the answer in the tender register. Nothing goes to the consultant
+// from here; the tender agent still asks first.
 import { useMemo } from 'react';
 import { CalendarClock, ChevronRight, FolderOpen, Gavel, Info } from 'lucide-react';
 import {
@@ -10,8 +13,11 @@ import {
 import useSnapshots from '../useSnapshots';
 import { JumpNav, useHashScroll } from './agents/JumpNav';
 import TenderDrawer from './tenders/TenderDrawer';
+import { RowActions } from '../requests/RequestBits';
+import useRequests from '../requests/useRequests';
+import { ROW_BUTTONS, targets } from '../requests/actionsUi';
 import {
-  closeWords, closesWithin, daysToClose, endTimeWords, isOpen, parseTenderTime, shortPath, tenderSearchText,
+  closeWords, closesWithin, daysToClose, endTimeWords, isOpen, needsDecision, parseTenderTime, shortPath, tenderSearchText,
   tenderStatusName, tenderStatusOrder, tenderStatusShort, tenderStatusTone, tenderStatusWhat, valueWords,
   verdictName, verdictTone, verdictWhat,
 } from './tenders/tenderWords';
@@ -29,15 +35,24 @@ const statTone = (status, count) => {
   return 'navy';
 };
 
+/** Go for it / No bid, for a tender still waiting for her answer. */
+function TenderActions({ t, now, className, stopRow }) {
+  if (!needsDecision(t, now)) return null;
+  return (
+    <RowActions buttons={ROW_BUTTONS.tender} target={targets.tender(t)} name={t.buyer || `Tender ${t.id}`}
+      context={[`Tender ${t.id}`, closeWords(t, now)].filter(Boolean).join(' · ')} className={className} stopRow={stopRow} />
+  );
+}
+
 function SoonCard({ t, now, onOpen }) {
   const n = daysToClose(t, now);
   const endTime = endTimeWords(t.end_time);
   const urgent = n !== null && n <= 2;
   return (
-    <li>
+    <li className={cx('flex h-full flex-col rounded-2xl border bg-white shadow-sm transition hover:shadow-md',
+      urgent ? 'border-accent-200 border-l-4 border-l-accent' : 'border-slate-200 hover:border-navy-300')}>
       <button type="button" onClick={() => onOpen(t.id)}
-        className={cx('group flex h-full w-full flex-col rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:shadow-md focus-visible:ring-2 focus-visible:ring-navy-400 sm:p-5',
-          urgent ? 'border-accent-200 border-l-4 border-l-accent' : 'border-slate-200 hover:border-navy-300')}>
+        className="group flex w-full flex-1 flex-col rounded-2xl p-4 text-left focus-visible:ring-2 focus-visible:ring-navy-400 sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
           <Pill tone={urgent ? 'solidRed' : 'amber'} icon={CalendarClock}>{closeWords(t, now)}</Pill>
           <Pill tone={tenderStatusTone(t.status)} title={tenderStatusWhat(t.status)}>{tenderStatusName(t.status)}</Pill>
@@ -54,6 +69,7 @@ function SoonCard({ t, now, onOpen }) {
           </span>
         </div>
       </button>
+      <TenderActions t={t} now={now} className="border-t border-slate-100 px-4 pb-4 pt-3 sm:px-5" />
     </li>
   );
 }
@@ -64,6 +80,7 @@ export default function Tenders() {
   const [status, setStatus] = useQueryParam('status', 'all');
   const [q, setQ] = useQueryParam('q', '');
   const [openId, setOpenId] = useQueryParam('id', '');
+  const canAsk = useRequests().ready;
 
   const snap = items.tenders;
   const data = snap?.data;
@@ -134,6 +151,12 @@ export default function Tenders() {
       key: 'status', label: 'Where it stands', nowrap: true, sortValue: (t) => tenderStatusOrder(t.status),
       render: (t) => <Pill tone={tenderStatusTone(t.status)} title={tenderStatusWhat(t.status)}>{tenderStatusName(t.status)}</Pill>,
     },
+    canAsk && {
+      key: 'answer', label: 'Your answer', minWidth: '12rem',
+      render: (t) => (needsDecision(t, now)
+        ? <TenderActions t={t} now={now} stopRow />
+        : <span className="text-slate-400">—</span>),
+    },
     {
       key: 'items', label: 'What they want', minWidth: '18rem',
       render: (t) => <p className="line-clamp-3 text-slate-700" title={t.items || undefined}>{t.items || '—'}</p>,
@@ -165,7 +188,7 @@ export default function Tenders() {
         </span>
       ) : <span className="text-sm text-slate-400">No folder yet</span>),
     },
-  ], [now]);
+  ].filter(Boolean), [now, canAsk]);
 
   if (loading) {
     return (

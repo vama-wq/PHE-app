@@ -35,10 +35,11 @@ function marketingPage() {
 //   { "GET /api/auth/me": { "id": 1, "name": "Vama", "role": "owner" },
 //     "GET /api/marketing/overview": { ... } }
 // A GET with no entry goes on to the normal /api proxy. Every other method (POST,
-// PATCH, PUT, DELETE) gets { ok: true } and never reaches a server, so nothing
-// can be written by mistake while fixtures are on. The file is read again on
-// every request, so edits show on the next reload. Registered in configureServer
-// only, so it never exists in a build.
+// PATCH, PUT, DELETE) never reaches a server, so nothing can be written by mistake
+// while fixtures are on: it gets the file's "<METHOD> <path>" entry when there is
+// one (e.g. "POST /api/marketing/requests/preview"), otherwise { ok: true }. The
+// file is read again on every request, so edits show on the next reload.
+// Registered in configureServer only, so it never exists in a build.
 function devFixtures() {
   const file = process.env.MKT_FIXTURES;
   return {
@@ -55,15 +56,18 @@ function devFixtures() {
           res.setHeader('Cache-Control', 'no-store');
           res.end(JSON.stringify(body));
         };
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          req.resume();   // drain the request body
-          return send(200, { ok: true });
-        }
         let fixtures;
         try {
           fixtures = JSON.parse(fs.readFileSync(file, 'utf8'));
         } catch (e) {
+          if (req.method !== 'GET' && req.method !== 'HEAD') req.resume();
           return send(500, { error: `Fixtures file could not be read: ${e.message}` });
+        }
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          req.resume();   // drain the request body; it is never passed on
+          const own = `${req.method} ${path}`;
+          if (Object.prototype.hasOwnProperty.call(fixtures, own)) return send(200, fixtures[own]);
+          return send(200, { ok: true });
         }
         const key = `GET ${path}`;
         if (Object.prototype.hasOwnProperty.call(fixtures, key)) return send(200, fixtures[key]);

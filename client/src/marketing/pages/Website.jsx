@@ -1,6 +1,7 @@
 // Website & SEO (route /marketing/website). Everything here comes from the `seo` and `blog`
-// snapshots the Mac sends (MARKETING_SNAPSHOTS.md). Read-only: nothing on this page changes
-// the website; the Blog agent does that, and only after her yes in its chat.
+// snapshots the Mac sends (MARKETING_SNAPSHOTS.md). Nothing on this page changes the website;
+// the Blog agent does that, and only after her yes in its chat. The Blog tab's topic buttons only
+// ask Claude to update the blog list on her Mac (requests/).
 //
 // Layout: what each agent does → this week at a glance (5 tiles + "worth knowing") →
 // tabs (kept in ?view=): Trends · Visitors · Leads · Google searches · Target keywords · Blog.

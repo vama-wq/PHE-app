@@ -14,7 +14,7 @@ export const TENDER_STATUSES = [
   { key: 'docs_received', short: 'papers in, ready for the tender agent', name: 'Papers received', tone: 'violet', open: true,
     what: 'The tender papers came and are saved in the tender folder. The tender agent researches them when you press Run now.' },
   { key: 'reported', short: 'reports waiting for your decision', name: 'Report ready for you', tone: 'red', open: true,
-    what: 'The bid or no-bid report is written. Read it and decide in the tender agent\'s chat.' },
+    what: 'The bid or no-bid report is written. Read it, then say Go for it or No bid here or in the tender agent\'s chat.' },
   { key: 'bid_approved', short: 'bid papers being prepared', name: 'You approved a bid', tone: 'amber', open: true,
     what: 'You said yes to bidding. The tender agent prepares the bid papers.' },
   { key: 'bid_prepared', short: 'bid papers ready in the tender folder', name: 'Bid prepared', tone: 'green', open: true,
@@ -102,6 +102,16 @@ export function endTimeWords(endTime) {
 export function isOpen(t, now = Date.now()) {
   const s = STATUS[t.status];
   if (s && !s.open) return false;
+  const n = daysToClose(t, now);
+  return n === null || n >= 0;
+}
+
+// Stages before a bid / no-bid answer (the same list as Today's Needs you).
+const UNDECIDED = new Set(['new', 'maybe', 'asked', 'docs_received', 'reported']);
+
+/** Still waiting for her Go for it / No bid, and not closed yet. */
+export function needsDecision(t, now = Date.now()) {
+  if (!UNDECIDED.has(t?.status || 'new')) return false;
   const n = daysToClose(t, now);
   return n === null || n >= 0;
 }

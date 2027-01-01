@@ -1,11 +1,15 @@
 // Pieces of the stall ★ view: what needs you, who is in it, recent activity, people to call,
-// who stopped and why, and the WhatsApp switch. All read-only: no send or "mark sent" buttons.
+// who stopped and why, and the WhatsApp switch. No send or "mark sent" buttons. The only buttons
+// that do something are "Ask Claude" ones (requests/): "Log this call" on people to call, and
+// "Find a correct email" / "I have a new email" on bounces. Each opens a confirm box first.
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle, CheckCircle2, ChevronRight, MessageCircle, Phone, PhoneCall, ShieldAlert, ShieldCheck,
 } from 'lucide-react';
 import { Button, Callout, Card, Empty, Freshness, KeyValue, Pill, ProgressBar, cx, fmtDate, fmtNum, plural } from '../../ui';
 import { More, TierPill } from './bits';
+import { RowActions } from '../../requests/RequestBits';
+import { ROW_BUTTONS, targets } from '../../requests/actionsUi';
 import {
   STOP_GROUPS, STOP_ORDER, TIERS, TIER_ORDER, fmtDay, isDay, leadsUrl, looksLikeBrand, relDay, stopGroup, touchTitle,
 } from './util';
@@ -31,7 +35,7 @@ export function NeedsYou({ items, at }) {
   }
   return (
     <Card tone="attention" title={`${plural(items.length, 'thing needs', 'things need')} you in this campaign`}
-      what="Listed most urgent first. The agents cannot do these for you." footer={<Freshness at={at} />}>
+      what="Listed most urgent first. Where there is an Ask Claude button, Claude can do it for you after your yes." footer={<Freshness at={at} />}>
       <ul className="divide-y divide-slate-100">
         {items.map((it) => (
           <li key={it.key} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
@@ -199,8 +203,8 @@ export function CallList({ calls, today, findLead, at }) {
   return (
     <Card id="calls" className="scroll-mt-24"
       title={list.length ? `${plural(list.length, 'person', 'people')} to call` : 'Nobody to call right now'}
-      what="Tier A people get a call from you 1–2 days after touch 1, and Tier B after touch 4. Tap a number to call."
-      info="A person appears here for 2 days after their touch 1 or touch 4 message goes out, unless they have stopped. Call between the two dates shown."
+      what="Tier A people get a call from you 1–2 days after touch 1, and Tier B after touch 4. Tap a number to call, then press Log this call."
+      info="A person appears here for 2 days after their touch 1 or touch 4 message goes out, unless they have stopped. Call between the two dates shown. After a call, Log this call asks Claude to save how it went; a logged call leaves the list once your Mac sends fresh figures."
       footer={<Freshness at={at} />}>
       {!list.length ? (
         <Empty icon={PhoneCall} title="No calls due">
@@ -230,7 +234,7 @@ export function CallList({ calls, today, findLead, at }) {
                     : fmtDay(c.due || c.due_by);
                   const rel = relDay(c.due, today);
                   return (
-                    <li key={`${c.row}-${c.touch}`} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <li key={`${c.row}-${c.touch}`} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[16px] font-semibold text-slate-900">{c.company}</span>
@@ -245,6 +249,8 @@ export function CallList({ calls, today, findLead, at }) {
                         <div className="mt-0.5 text-sm text-slate-500">
                           Call {when}{rel && rel !== 'today' ? ` (${rel})` : ''} · after {touchTitle(c.touch).toLowerCase()}, sent {fmtDate(c.sent_at, { time: true, year: false })}
                         </div>
+                        <RowActions buttons={ROW_BUTTONS.kk_call} target={targets.kkCall(c)} name={c.company}
+                          context={[c.person, `after ${touchTitle(c.touch).toLowerCase()}`].filter(Boolean).join(' · ')} className="mt-2" />
                       </div>
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
                         {c.phone ? (
@@ -299,6 +305,7 @@ export function StopsCard({ stops, personByRow, findLead, at }) {
                   const id = findLead?.(s.company);
                   const person = personByRow?.get(s.row);
                   const showReason = g.key !== 'bounced' || !/^bounced$/i.test(String(s.reason || ''));
+                  const bounced = g.key === 'bounced';
                   return (
                     <li key={`${s.row}-${s.at}`} className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                       <div className="min-w-0">
@@ -307,6 +314,10 @@ export function StopsCard({ stops, personByRow, findLead, at }) {
                           {person && <span className="font-normal text-slate-500"> · {person}</span>}
                         </div>
                         {showReason && <div className="text-[15px] text-slate-600">{s.reason}</div>}
+                        {bounced && (
+                          <RowActions buttons={ROW_BUTTONS.kk_bounced} target={targets.kkRow(s)} name={s.company}
+                            context="Their email bounced" className="mt-2" />
+                        )}
                       </div>
                       <div className="shrink-0 text-sm text-slate-500">
                         {s.at ? fmtDate(s.at, { time: !isDay(s.at), year: false }) : 'date not recorded'}

@@ -123,7 +123,7 @@ export const tierTone = (t) => TIERS[t]?.tone || 'gray';
 export const STOP_GROUPS = {
   bounced: {
     name: 'Email bounced',
-    what: 'Their email address does not work, so the campaign stopped for them.',
+    what: 'Their email address does not work, so the campaign stopped for them. Claude can look for a correct one, or you can give a new one.',
     tone: 'rose',
   },
   asked: {

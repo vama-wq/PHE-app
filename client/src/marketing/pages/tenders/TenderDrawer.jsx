@@ -5,9 +5,12 @@ import {
   Button, CopyButton, Drawer, KeyValue, Pill, fmtDate,
 } from '../../ui';
 import {
-  closeWords, endTimeWords, parseTenderTime, tenderStatusName, tenderStatusTone, tenderStatusWhat,
+  closeWords, endTimeWords, needsDecision, parseTenderTime, tenderStatusName, tenderStatusTone, tenderStatusWhat,
   valueWords, verdictName, verdictTone, verdictWhat,
 } from './tenderWords';
+import { RowActions } from '../../requests/RequestBits';
+import useRequests from '../../requests/useRequests';
+import { ROW_BUTTONS, targets } from '../../requests/actionsUi';
 
 function PathBox({ icon: Icon, label, path, empty }) {
   return (
@@ -28,6 +31,7 @@ function PathBox({ icon: Icon, label, path, empty }) {
 }
 
 export default function TenderDrawer({ tender, now, onClose }) {
+  const canAsk = useRequests().ready;
   const t = tender || {};
   const close = tender ? closeWords(t, now) : null;
   const endTime = endTimeWords(t.end_time);
@@ -45,6 +49,17 @@ export default function TenderDrawer({ tender, now, onClose }) {
             <Pill tone={tenderStatusTone(t.status)} title={tenderStatusWhat(t.status)}>{tenderStatusName(t.status)}</Pill>
             {t.verdict && <Pill tone={verdictTone(t.verdict)} title={verdictWhat(t.verdict)}>First check: {verdictName(t.verdict)}</Pill>}
           </div>
+
+          {canAsk && needsDecision(t, now) && (
+            <div className="rounded-2xl border border-accent-200 bg-accent-50/40 p-4">
+              <div className="text-[15px] font-semibold text-slate-900">Your answer: bid or no bid?</div>
+              <p className="mt-0.5 text-sm text-slate-600">
+                Claude records it in the tender register. Nothing goes to the consultant from here; the tender agent still asks you first.
+              </p>
+              <RowActions buttons={ROW_BUTTONS.tender} target={targets.tender(t)} name={t.buyer || `Tender ${t.id}`}
+                context={[`Tender ${t.id}`, close].filter(Boolean).join(' · ')} className="mt-3" />
+            </div>
+          )}
 
           <div>
             <div className="text-sm font-medium text-slate-500">What they want</div>

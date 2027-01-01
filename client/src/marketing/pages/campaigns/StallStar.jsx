@@ -1,5 +1,5 @@
 // The stall ★ campaign (Khadya Khurak 2026, people met at Stall 254): the only campaign running.
-// Read-only. The agents send it; this view shows where it stands, today's WhatsApps against the
+// The agents send it; this view shows where it stands, today's WhatsApps against the
 // limits, every message word for word (per touch and per person), what went out each day and what
 // goes next, who to call and who stopped. The message texts load only when she opens a part that
 // shows them (useStallMessages).
@@ -15,6 +15,8 @@ import StallMessages, { MessagesGate } from './Messages';
 import SentEachDay from './SentEachDay';
 import PersonDrawer from './PersonDrawer';
 import useStallMessages from './useStallMessages';
+import { RowActions } from '../../requests/RequestBits';
+import { ROW_BUTTONS, targets } from '../../requests/actionsUi';
 import { Activity, CallList, NeedsYou, StopsCard, TierBreakdown, WaitingForEmail, WhatsAppCard } from './StallParts';
 import {
   STALL_TOUCH_ORDER, STALL_TOUCH_SHORT, TIERS, TIER_ORDER, companyIndex, fmtDay, fmtWindow, snapData, touchState, touchTitle, touchWhat,
@@ -165,7 +167,13 @@ export default function StallStar({ items, peopleApi }) {
         title: `${plural(draftsTotal, 'email is', 'emails are')} waiting in your Gmail Drafts`,
         body: `Open Gmail, go to Drafts and press Send (${drafts.map((t) => `${touchTitle(t.touch).toLowerCase()}: ${fmtNum(t.email.waiting_in_drafts)}`).join(', ')}).`
           + (waiting.length ? ` ${plural(waiting.length, 'WhatsApp waits', 'WhatsApps wait')} until the matching email has gone.` : ''),
-        extra: <WaitingForEmail rows={waiting} />,
+        extra: (
+          <>
+            <WaitingForEmail rows={waiting} />
+            <RowActions buttons={ROW_BUTTONS.kk_sent} target={targets.kkSent()} name="The stall ★ emails in your Gmail Drafts"
+              context="After you press Send in Gmail" className="mt-2" />
+          </>
+        ),
       });
     } else if (waiting.length) {
       out.push({
