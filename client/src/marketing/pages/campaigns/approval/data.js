@@ -52,6 +52,12 @@ export function monthName(ym, today = new Date().toLocaleDateString('en-CA', { t
   const name = MONTHS[Number(m[2]) - 1] || m[2];
   return m[1] === String(today).slice(0, 4) ? name : `${name} ${m[1]}`;
 }
+/** '2027-01' → 'January 2027' (always with the year: month titles read the same everywhere). */
+export function monthYear(ym) {
+  const m = /^(\d{4})-(\d{2})/.exec(str(ym));
+  if (!m) return str(ym) || 'this month';
+  return `${MONTHS[Number(m[2]) - 1] || m[2]} ${m[1]}`;
+}
 
 export const CHANNEL_WORDS = {
   email: 'Email', whatsapp: 'WhatsApp', wa: 'WhatsApp', 'email+whatsapp': 'Email and WhatsApp', call: 'Phone call',
@@ -226,14 +232,23 @@ export const MONTH_STATE = {
 export const monthStateName = (f) => (f.state === 'changed'
   ? `${f.changed} ${f.changed === 1 ? 'email' : 'emails'} changed since your OK` : MONTH_STATE[f.state]?.name || 'Waiting for your OK');
 
-/** "<Campaign>: <Month> emails" (the row's own title when it has one). */
-export function monthTitle(m, proposals = [], today) {
-  // The short campaign name ("Pharma & Lab: January emails"); the plan's own longer title only when the
-  // campaign is not known here.
+/**
+ * "<Campaign>: <Month YYYY> emails", the same words on the month card, on Today and in the Mac's month file
+ * ("Pharma & Lab: January 2027 emails"). The plan's own title only when the campaign is not known here.
+ */
+export function monthTitle(m, proposals = []) {
   const key = str(m?.campaign);
   const p = proposals.find((c) => c.key === key);
   if (!p && !SHORT[key] && str(m?.title)) return str(m.title);
-  return `${p ? p.short : shortName({ key })}: ${monthName(m?.month, today)} emails`;
+  return `${p ? p.short : shortName({ key })}: ${monthYear(m?.month)} emails`;
+}
+
+/** What blocks some emails, from a list row: { count, leftOut } (0 / null when not known). */
+export function monthBlockers(m) {
+  const b = obj(m?.blockers);
+  if (b) return { count: num(b.count) || 0, leftOut: num(b.left_out) };
+  if (Array.isArray(m?.plan?.blockers)) return { count: m.plan.blockers.length, leftOut: num(m.plan?.totals?.left_out) };
+  return { count: 0, leftOut: null };
 }
 
 /**
@@ -399,7 +414,7 @@ function perDay(plan, items) {
   return rows.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-const RESULT_STATES = ['scheduled', 'sent', 'stopped', 'cancelled', 'failed'];
+const RESULT_STATES = ['scheduled', 'sent', 'stopped', 'cancelled', 'failed', 'redo', 'taking_out'];
 /** results JSONB → { byId: { id: { state, at, note } }, gmailNow } (accepts { items: {...} } too). */
 export function normResults(results) {
   const r = obj(results) || {};
@@ -408,7 +423,10 @@ export function normResults(results) {
   for (const [id, v] of Object.entries(src)) {
     const o = obj(v);
     if (!o || !o.state) continue;
-    const state = str(o.state).toLowerCase();
+    let state = str(o.state).toLowerCase();
+    // Taken out of Gmail for her "Ask for changes" (it comes back redone), or about to be: not a stop.
+    if (state === 'cancelled' && o.redo) state = 'redo';
+    else if (state === 'scheduled' && obj(o.take_out)) state = 'taking_out';
     byId[id] = { state: RESULT_STATES.includes(state) ? state : state || 'scheduled', at: o.at || null, note: str(o.note) };
   }
   return { byId, gmailNow: gmailNow(first(r.gmail_scheduled_now, r.gmail_scheduled)),
@@ -590,10 +608,10 @@ export function monthProgress(view) {
     if (st === 'failed') failed += 1;
     if (it.kind === 'first') {
       firstTotal += 1;
-      if (st === 'scheduled' || st === 'sent') firstDone += 1;
+      if (st === 'scheduled' || st === 'taking_out' || st === 'sent') firstDone += 1;
       if (st === 'sent') firstSent += 1;
     } else {
-      if (st === 'scheduled') followScheduled += 1;
+      if (st === 'scheduled' || st === 'taking_out') followScheduled += 1;
       if (st === 'sent') followSent += 1;
     }
   }
@@ -606,7 +624,7 @@ export function monthProgress(view) {
     let state = 'waiting';
     if (stoppedPeople.has(p.row)) state = 'stopped';
     else if (counts.failed) state = 'failed';
-    else if (counts.scheduled) state = 'scheduled';
+    else if (counts.scheduled || counts.taking_out) state = 'scheduled';
     else if (counts.sent && !counts.waiting) state = 'sent';
     else if (counts.sent) state = 'sent_some';
     return { row: p.row, company: p.company, person: p.person, state, counts };
@@ -629,4 +647,6 @@ export const RESULT_WORDS = {
   stopped: { name: 'Stopped', tone: 'rose' },
   cancelled: { name: 'Taken out of Gmail', tone: 'rose' },
   failed: { name: 'Could not schedule', tone: 'amber' },
+  taking_out: { name: 'Scheduled: being taken out for your changes', tone: 'amber' },
+  redo: { name: 'Taken out for your changes: comes back for your OK', tone: 'amber' },
 };

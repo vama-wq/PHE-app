@@ -512,8 +512,10 @@ const ACTIONS = [
         + 'for your OK under Campaigns → Waiting for your OK.';
       const labels = f.list_labels && f.list_labels.length ? f.list_labels : f.segments;
       if (f.with_email && labels.length) {
+        // The two numbers the card shows, in one phrase, so they agree: "86 people with an email (of 100 on the lists …)".
+        const of = f.people && f.people !== f.with_email ? `of ${f.people} on the ${labels.length === 1 ? 'list' : 'lists'}; ` : '';
         s += ` It is for ${f.with_email} ${f.with_email === 1 ? 'person' : 'people'} with an email `
-          + `(${labels.length === 1 ? 'list' : 'lists'}: ${listNames(labels)}).`;
+          + `(${of}${labels.length === 1 ? 'list' : 'lists'}: ${listNames(labels)}).`;
       }
       if (f.whatsapp_touches) s += ' Its WhatsApp messages stay by hand.';
       return `${s} Nothing is sent or scheduled until you approve that content.`;

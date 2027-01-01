@@ -23,7 +23,8 @@
 //                            approved_at, approved_by, approved_by_owner, change_note, change_at, change_by, updated_at,
 //                            counts { items, first, followup, people, days (send days), from, to,
 //                            touches: [{ touch, items, first, followup }] }, approved_items, changed_since_ok (null
-//                            before any OK), dropped_since_ok, missing_hashes,
+//                            before any OK), dropped_since_ok, missing_hashes, blockers { count, left_out } (what keeps
+//                            some emails out, e.g. a flyer not made yet: shown on the card without opening the month),
 //                            results_summary { scheduled, sent, stopped, cancelled, failed, other, total,
 //                            first_total, first_<state>…, followup_total, followup_<state>… }, gmail_scheduled_now,
 //                            gmail_checked_at
@@ -32,8 +33,12 @@
 //   POST /:key/approve     { hash } → { ok, month_key, status, approved_at, approved_items } ·
 //                            409 if hash ≠ the current plan_hash (she must look again) or the month is still being made
 //   POST /:key/unapprove   → { ok, month_key, status } (approval withdrawn: nothing more may be scheduled)
-//   POST /:key/changes     { note ≤ 2000 } → { ok, month_key, status: 'changes_requested', change_at } (also withdraws
-//                            the approval, like the social plan; Claude redoes the content and asks again)
+//   POST /:key/changes     { note ≤ 2000 } → { ok, month_key, status: 'changes_requested', change_at }. Pauses the month
+//                            (nothing new is scheduled from it) but KEEPS her OK per email: after Claude redoes it, every
+//                            email her note did not change keeps its OK and its time; changed ones wait for a fresh OK.
+//                            Emails already in Gmail → Scheduled that the note changes are taken out first by the Gmail
+//                            agent ("Cancel send", recorded as cancelled with redo); sent emails stay as they are.
+//                            (Vama, 1 Jan 2027; CAMPAIGN_MONTH.md part b on the Mac.)
 // Before the table exists (first deploy), GETs answer empty with a note and POSTs 503 "not ready yet".
 const router = require('express').Router();
 const zlib = require('zlib');
@@ -68,6 +73,9 @@ const ITEMS_LIGHT = `COALESCE((
       FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.plan->'items') = 'array' THEN m.plan->'items' ELSE '[]'::jsonb END)
            WITH ORDINALITY AS x(i, ord)), '[]'::jsonb) AS items`;
 const WHO_COLS = `ua.name AS approved_by_name, ua.role AS approved_by_role, uc.name AS change_by_name`;
+// How many things keep some emails out (plan.blockers) and how many emails that leaves out (plan.totals.left_out).
+const BLOCKER_COLS = `CASE WHEN jsonb_typeof(m.plan->'blockers') = 'array' THEN jsonb_array_length(m.plan->'blockers') ELSE 0 END AS blocker_count,
+       CASE WHEN jsonb_typeof(m.plan->'totals'->'left_out') = 'number' THEN (m.plan->'totals'->>'left_out')::numeric ELSE NULL END AS left_out`;
 const WHO_JOIN = `LEFT JOIN users ua ON ua.id = m.approved_by LEFT JOIN users uc ON uc.id = m.change_by`;
 
 /** Same as ITEMS_LIGHT, from a plan already loaded (the detail view). */
@@ -171,7 +179,8 @@ function summarize(row) {
   }
   for (const [id, r] of Object.entries(resultItems(row.results))) {
     if (!isObj(r)) continue;
-    const st = STATES.includes(r.state) ? r.state : 'other';
+    // cancelled + redo = taken out of Gmail for her "Ask for changes": it comes back, so it is not counted as cancelled
+    const st = r.state === 'cancelled' && r.redo ? 'other' : STATES.includes(r.state) ? r.state : 'other';
     results[st] += 1; results.total += 1;
     const k = kindById.get(id);
     if (k) results[`${k}_${st}`] += 1;
@@ -199,12 +208,24 @@ function summarize(row) {
   };
 }
 
+/** { count, left_out } of what blocks some emails: from the list's SQL columns, or from the plan (detail). */
+function blockerCounts(row) {
+  const plan = isObj(row.plan) ? row.plan : null;
+  const n = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  if (plan) {
+    return { count: Array.isArray(plan.blockers) ? plan.blockers.length : 0,
+      left_out: isObj(plan.totals) && typeof plan.totals.left_out === 'number' ? plan.totals.left_out : null };
+  }
+  return { count: n(row.blocker_count) || 0, left_out: n(row.left_out) };
+}
+
 /** The list/detail row the page gets (no plan, no item hashes, no addresses). */
 function publicRow(row, s) {
   return {
     month_key: row.month_key, campaign: row.campaign, month: row.month, title: row.title || null, status: row.status,
     plan_hash: row.plan_hash || null,
     ...s,
+    blockers: blockerCounts(row),
     approved_at: row.approved_at || null, approved_by: row.approved_by_name || null,
     approved_by_owner: row.approved_by_role === 'owner',
     change_note: row.change_note || null, change_at: row.change_at || null, change_by: row.change_by_name || null,
@@ -243,7 +264,7 @@ router.get('/', safe(async (req, res) => {
   try {
     rows = await getDB().all(
       `SELECT m.month_key, m.campaign, m.month, m.title, m.status, m.plan_hash, m.approved_at, m.change_note, m.change_at,
-              m.updated_at, m.item_hashes, m.approved_item_hashes, m.results, ${WHO_COLS}, ${ITEMS_LIGHT}
+              m.updated_at, m.item_hashes, m.approved_item_hashes, m.results, ${WHO_COLS}, ${BLOCKER_COLS}, ${ITEMS_LIGHT}
          FROM campaign_months m ${WHO_JOIN}
         ORDER BY m.month DESC, m.campaign
         LIMIT ${LIST_LIMIT}`);
@@ -367,10 +388,10 @@ router.post('/:key/changes', safe(async (req, res) => {
   const n = cleanNote(b.body.note);
   if (n.error) return bad(res, n.error);
   try {
+    // Her OK per email is kept (the month is only paused): what her note does not change keeps its OK and its time.
     const row = await getDB().get(
       `UPDATE campaign_months
-          SET status = 'changes_requested', change_note = $2, change_by = $3, change_at = NOW(),
-              approved_hash = NULL, approved_item_hashes = NULL, approved_by = NULL, approved_at = NULL
+          SET status = 'changes_requested', change_note = $2, change_by = $3, change_at = NOW()
         WHERE month_key = $1
         RETURNING month_key, status, change_at`, [key, n.value, who]);
     if (!row) return noSuch(res);
@@ -382,6 +403,6 @@ router.post('/:key/changes', safe(async (req, res) => {
 }));
 
 // For tests.
-router._internal = { summarize, lightItems, cleanNote, resultItems, gmailNow, KEY_RE, ITEMS_LIGHT };
+router._internal = { summarize, lightItems, cleanNote, resultItems, gmailNow, blockerCounts, KEY_RE, ITEMS_LIGHT, BLOCKER_COLS };
 
 module.exports = router;

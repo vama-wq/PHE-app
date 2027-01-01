@@ -10,7 +10,7 @@ month". Memory: feedback_campaign_approval_schedule_month.md. Builds on MARKETIN
    email), goal, the touches with dates, a "Read the emails" fold with each touch's text as approved-for-review on
    29 Dec. Buttons **Approve this campaign** / **Not now** (an Ask-Claude request, action `campaign_approve`).
 2. After she approves a campaign, Claude prepares **that month's emails exactly as they will go** and they appear as a
-   month card: **"<Campaign>: <Month> emails waiting for your OK"**: every touch, a person picker showing each
+   month card: **"<Campaign>: <Month YYYY> emails"** (waiting for your OK): every touch, a person picker showing each
    person's exact email (subject, text with bold, the photo as a thumbnail), its date and time (IST and their local
    time), per-day counts, totals. Buttons **Approve content and schedule** / **Ask for changes** (note) / later
    **Withdraw approval**. Same exact-content rule as social posts: her OK is tied to what she saw.
@@ -86,10 +86,12 @@ month". Memory: feedback_campaign_approval_schedule_month.md. Builds on MARKETIN
   `--month 2027-01` prints the table.
 - `scripts/outreach/campaign_month/render_month.cjs <campaign> <YYYY-MM>` — deterministic renderer → month file.
 - `scripts/outreach/campaign_month/month_sync.cjs` — `push <key>` (like social sync_plan: upsert; changed items →
-  status draft), `--check <key> <item_id>` → {approved:true|false}, `--notes`, `results <key> <results-json-file>`.
+  status draft), `--check <key> <item_id>` → {approved:true|false}, `--notes`, `results <key> <results-json-file>`;
+  added 1 Jan 2027: `sent`, `stop` (all months), `take-out`, `pull`, `mark … cancelled --redo` (see As built).
 - `scripts/outreach/campaign_month/CAMPAIGN_MONTH.md` — instructions: preparing a month (run by the dashboard-requests
-  agent on `campaign_approve`, and on the 25th for next month), handling "Ask for changes" notes (redo only that
-  campaign-month's content as her note says, then push for a fresh OK; never send), and the scheduling top-up below.
+  agent on `campaign_approve`, and on the 25th for next month), handling "Ask for changes" notes (redo only the emails
+  her note is about; scheduled ones it changes are taken out of Gmail first; changed emails come back for her OK, the
+  rest keep it; never send), and the scheduling top-up below.
 - **Scheduling = the phe-gmail-outreach agent** (it has Gmail + Claude in Chrome and the Schedule-send procedure).
   New step after kk-star each weekday run: for every approved month (catch-up first: sent / replied / bounced →
   results; a stopped person's still-scheduled emails → Chrome "Cancel send", recorded; if that fails, tell her):
@@ -117,19 +119,36 @@ month". Memory: feedback_campaign_approval_schedule_month.md. Builds on MARKETIN
   needs_ok, approved, counts { items, first, followup, people, days (send days), from, to, touches[] }, approved_items,
   changed_since_ok, dropped_since_ok (both null before any OK), missing_hashes, results_summary { scheduled, sent, stopped,
   cancelled, failed, other, total, first_total, first_<state>…, followup_total, followup_<state>… }, gmail_scheduled_now,
-  gmail_checked_at, approved_at, approved_by, approved_by_owner, change_note, change_at, change_by, updated_at` (no plan
-  bodies, no addresses). Detail `GET /:key` adds `plan, item_hashes, approved_hash, approved_item_hashes, results` (the column
+  gmail_checked_at, approved_at, approved_by, approved_by_owner, change_note, change_at, change_by, updated_at,
+  blockers { count, left_out }` (no plan bodies, no addresses; `blockers` comes from `plan.blockers` / `plan.totals.left_out`
+  in SQL, so the month card shows "2 things block some emails" without opening the month). Detail `GET /:key` adds `plan, item_hashes, approved_hash, approved_item_hashes, results` (the column
   as stored) and `changed_items`. Before the table exists: list `{ months: [] , note }`, detail 404, POSTs 503.
 - **Approved** = every current email has `approved_item_hashes[id] === item_hashes[id]`, the approver is the owner, and the
-  status is not changes_requested (server summary and Mac `month_sync.cjs --check` use the same rule). "Ask for changes"
-  also withdraws the OK; a re-push after it needs a whole fresh OK. Approve with a stale hash → 409, and the UPDATE is pinned
-  to the hash (`WHERE plan_hash = $2`), so a push landing mid-approve approves nothing.
+  status is not changes_requested (server summary and Mac `month_sync.cjs --check` use the same rule). Approve with a stale
+  hash → 409, and the UPDATE is pinned to the hash (`WHERE plan_hash = $2`), so a push landing mid-approve approves nothing.
+- **"Ask for changes" (fix of 1 Jan 2027)** pauses the month (status changes_requested: the Gmail agent schedules nothing new
+  from it) but keeps her OK on each email. Emails already sent stay. An email her note changes that is already in Gmail →
+  Scheduled is flagged by the requests agent (`month_sync.cjs take-out` → `results[id].take_out`); the Gmail agent runs Chrome
+  "Cancel send" and records `cancelled` with `redo: true` (taken out for her changes, not a stop; the dashboard shows
+  "Taken out for your changes: comes back for your OK"). The redo push keeps her OK on every unchanged email (status
+  `approved` again if nothing needs an OK, else `draft`); changed or added emails need a fresh OK.
+- **Emails in Gmail never move.** render_month.cjs reads `<key>.results.json` (written by month_sync.cjs; `pull` refreshes
+  it) and keeps every email that is scheduled, sent, stopped, or cancelled without redo exactly as it was (same id, day, time,
+  words, photo, so the same hash). It counts them once, and re-places only emails not scheduled yet. `push` refuses a month
+  that would change or drop one. Capacity counts only emails that still go (not stopped, not cancelled).
+- **Sent and stopped in the app.** `month_sync.cjs sent <key> <item_id> <messageId> <threadId> <at>` records the email and,
+  like `record.cjs sent`, adds a `prospect_touches` row (`<campaign>-t<n>`, email) and moves New / In Zoho list to Contacted
+  (`prospect_status_log`). `month_sync.cjs stop <key> <prospect_id> "<reason>"` stops the person in every month in the app
+  that has them and lists their scheduled emails to cancel. Like the replies agent, it never sets the app status itself: it
+  returns `suggest_status` (replied / not_interested / skip) for her yes.
+- **Titles** everywhere: "<Campaign>: <Month YYYY> emails". The approve summary says "N people with an email (of M on the
+  lists)". The renderer accepts only "ISO 9001:2015", "CE marking" and "CE marked".
 - **Month file** (render_month.cjs): items as in Data above; plus `title, campaign_name, campaign_status, rules {limits,
   campaign_new_per_day, campaign_total_per_day, quiet_days, first_email_times_ist, followup_times_ist}, source, totals, days
   [{date, first, followup, total}], blockers [{touch, what, text, items?}], notes [{touch, text}], excluded,
   carried_to_next_month, starting_later, info_touches, capacity_used_before, photos {sha256: data URL ≤ 25 KB}`.
-  `results` (written by month_sync.cjs) = `{ <item_id>: { state, at, note?, draft_id?, message_id?, thread_id? },
-  gmail_scheduled_now: { count, at } }`.
+  `results` (written by month_sync.cjs) = `{ <item_id>: { state, at, note?, draft_id?, message_id?, thread_id?, redo? (only
+  with cancelled), take_out? (only with scheduled) }, gmail_scheduled_now: { count, at } }`.
 - **Snapshot** `campaign_proposals` (MARKETING_SNAPSHOTS.md). The `campaign_approve` summary names the lists by their
   names and the month to prepare (the later of the campaign's start month and this month).
 - **Go-live, in this order, each after her yes:** deploy the app (the table is created at start-up, at the end of initDB);

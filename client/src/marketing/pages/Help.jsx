@@ -111,7 +111,7 @@ const APPROVING = [
   },
   {
     icon: RefreshCw, title: '4. If anything changes',
-    body: 'Your OK is for exactly what you saw. An email Claude adds or changes shows “changed since your OK” and waits for a fresh OK. “Withdraw approval” stops any more scheduling. Around the 25th, next month’s emails come for your OK.',
+    body: 'Your OK is for exactly what you saw. An email Claude adds or changes shows “changed since your OK” and waits for a fresh OK. “Ask for changes” redoes only the emails your note is about: sent ones stay as they are, scheduled ones it changes are taken out of Gmail first, the rest keep your OK. “Withdraw approval” stops any more scheduling. Around the 25th, next month’s emails come for your OK.',
   },
 ];
 

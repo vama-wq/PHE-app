@@ -1,9 +1,11 @@
-// One month of one campaign's emails: "<Campaign>: <Month> emails". Her OK is tied to exactly what she saw
+// One month of one campaign's emails: "<Campaign>: <Month YYYY> emails". Her OK is tied to exactly what she saw
 // (MARKETING_CAMPAIGN_MONTHS.md, same rule as the social weeks in social/WeekCard.jsx):
 //   - "Approve content and schedule" sends the plan_hash of the emails on screen. If Claude changed the month
 //     after the page loaded them, the server answers 409: the page reloads the emails and says so.
 //   - Any email added or changed after her OK shows "N emails changed since your OK" and needs a fresh OK.
-//   - "Ask for changes" sends her note (Claude redoes only this month, then it comes back here).
+//   - "Ask for changes" sends her note. The month pauses; Claude redoes only the emails the note is about. Sent emails
+//     stay as they are; scheduled ones the note changes are taken out of Gmail → Scheduled first (the Gmail agent,
+//     "Cancel send"); the rest keep her OK and their times. The redone emails come back here for her OK.
 //   - "Withdraw approval" stops any more scheduling from this month.
 // After her OK: scheduling progress (first emails scheduled, follow-ups the day before, people stopped).
 // Nothing here sends or schedules an email itself: the Gmail agent on her Mac does, from the approved content.
@@ -17,8 +19,8 @@ import { fmtWindow } from '../util';
 import useMonthMessages from '../useMonthMessages';
 import MonthMessages from './MonthMessages';
 import {
-  MONTH_STATE, PERSON_STATE, anchorId, monthCounts, monthFacts, monthKeyOf, monthProgress, monthStateName, monthTitle,
-  monthView, rowProgress,
+  MONTH_STATE, PERSON_STATE, anchorId, monthBlockers, monthCounts, monthFacts, monthKeyOf, monthProgress, monthStateName,
+  monthTitle, monthView, rowProgress,
 } from './data';
 
 const GMAIL_CAP = 100;
@@ -120,7 +122,10 @@ function ConfirmWithdraw({ open, onClose, onYes, busy }) {
         </>
       )}>
       <p>The Gmail agent stops scheduling emails from this month.</p>
-      <p className="mt-2">Emails already in Gmail → Scheduled are not taken out by this button. Ask Claude in a chat if some should not go.</p>
+      <p className="mt-2">
+        Emails already in Gmail → Scheduled stay there. To stop or change some of them, use “Ask for changes” and say which:
+        the Gmail agent takes those out of Scheduled on its next weekday run.
+      </p>
     </Dialog>
   );
 }
@@ -134,7 +139,8 @@ export default function MonthCard({ row, proposals, focus = false, onChanged, to
   const toast = useToast();
   const msgs = useMonthMessages(key, { startOpen: focus });
   const proposal = proposals.find((c) => c.key === String(row.campaign || '')) || null;
-  const title = monthTitle(row, proposals, today);
+  const title = monthTitle(row, proposals);
+  const blk = monthBlockers(row);
   const view = useMemo(() => (msgs.data ? monthView(msgs.data, { proposal }) : null), [msgs.data, proposal]);
   // Facts from the full month when it is loaded (it has the hashes), else from the list row.
   const facts = monthFacts(msgs.data || row);
@@ -191,7 +197,7 @@ export default function MonthCard({ row, proposals, focus = false, onChanged, to
     if (ok) setConfirm('');
   };
   const sendChanges = async () => {
-    const ok = await act('changes', { note: note.trim().slice(0, 2000) }, 'Sent to Claude. It redoes these emails as your note says, then they come back here for your OK. Nothing is sent.');
+    const ok = await act('changes', { note: note.trim().slice(0, 2000) }, 'Sent to Claude. Nothing new is scheduled from this month until the redone emails come back here for your OK.');
     if (ok) { setAsking(false); setNote(''); }
   };
 
@@ -266,7 +272,10 @@ export default function MonthCard({ row, proposals, focus = false, onChanged, to
         {facts.state === 'changes' && (
           <Callout tone="warn" title={`You asked for changes${row.change_at ? ` on ${fmtDate(row.change_at, { time: true })}` : ''}`}>
             {row.change_note ? <span className="whitespace-pre-wrap">&ldquo;{row.change_note}&rdquo;</span> : null}
-            <span className="mt-1 block">Claude redoes these emails as your note says, then they come back here for your OK.</span>
+            <span className="mt-1 block">
+              Claude redoes the emails your note is about; they come back here for your OK. Nothing new is scheduled from
+              this month meanwhile. Emails your note does not change keep your OK and their times.
+            </span>
           </Callout>
         )}
         {stale && (
@@ -281,7 +290,10 @@ export default function MonthCard({ row, proposals, focus = false, onChanged, to
         {asking && (
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
             <label htmlFor={noteId} className="text-[15px] font-semibold text-slate-800">What should change?</label>
-            <p className="text-sm text-slate-500">Claude redoes only this month&apos;s emails as your note says. Nothing is sent or scheduled meanwhile.</p>
+            <p className="text-sm text-slate-500">
+              Claude redoes only the emails your note is about. Emails already sent stay as they are; any already in Gmail →
+              Scheduled that your note changes are taken out of Scheduled first. The rest keep your OK and their times.
+            </p>
             <textarea id={noteId} rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000}
               placeholder="For example: use the finned heater photo for the dryer makers, make the second email shorter"
               className="mt-2 w-full rounded-xl border border-slate-300 bg-white p-3 text-base text-slate-900 shadow-sm focus:border-navy-400 focus:outline-none focus:ring-2 focus:ring-navy-200" />
@@ -290,6 +302,14 @@ export default function MonthCard({ row, proposals, focus = false, onChanged, to
               <Button variant="ghost" onClick={() => { setAsking(false); setNote(''); }}>Cancel</Button>
             </div>
           </div>
+        )}
+
+        {!view && blk.count > 0 && (
+          <p className="flex items-center gap-1.5 text-[15px] font-medium text-amber-800">
+            <AlertTriangle size={16} aria-hidden="true" className="shrink-0" />
+            {blk.count === 1 ? '1 thing blocks some emails' : `${fmtNum(blk.count)} things block some emails`}
+            {blk.leftOut ? ` (${plural(blk.leftOut, 'email')} left out)` : ''}. Show the emails to see what.
+          </p>
         )}
 
         {view && view.blockers.length > 0 && (

@@ -10,7 +10,7 @@ import { dayInline, daysBetween, istDay, onDay, toTime } from './time';
 import { GMAIL, WA_TO_ANSWER, replyClassName, touchName, waClassName, enquirySource } from './words';
 import { targets } from '../../requests/actionsUi';
 import {
-  monthCounts, monthFacts, monthKeyOf, monthName, monthRows, normProposals, waitingProposals,
+  monthCounts, monthFacts, monthKeyOf, monthRows, monthTitle, normProposals, waitingProposals,
 } from '../campaigns/approval/data';
 
 export const URGENCY = {
@@ -335,12 +335,8 @@ export function buildNeeds({ overview, snaps, today, now, campaignMonths, months
   // 12. A month of campaign emails waiting for her OK (database, GET /api/marketing/campaign-months) ─────────
   // "Only you", no Done tick: it clears by itself when she approves the emails.
   if (campaignMonths !== undefined) {
-    const shortOf = (m) => proposals.find((c) => c.key === String(m.campaign || ''))?.short || null;
-    const phrase = (m) => {
-      if (m.title) return String(m.title);
-      const name = shortOf(m) || String(m.campaign || 'Campaign');
-      return `${name} ${monthName(m.month, today)} emails`;
-    };
+    // "<Campaign>: <Month YYYY> emails": the same words as the month card (approval/data.js monthTitle).
+    const phrase = (m) => monthTitle(m, proposals);
     const waiting = monthRows(campaignMonths).map((m) => ({ m, f: monthFacts(m), c: monthCounts(m) }))
       .filter((x) => x.f.needsYou)
       .sort((a, b) => String(a.c.from || a.m.month || '').localeCompare(String(b.c.from || b.m.month || '')));

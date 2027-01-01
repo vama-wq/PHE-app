@@ -160,6 +160,13 @@ function ReadTheEmails({ c }) {
  * c: one normProposals() entry · months: its month rows (for the "See its emails" link)
  * onOpenStall(): open the stall ★ tab · onOpenMonth(key): scroll to a month card
  */
+/** "86 people with an email (of 100 on the lists)": the same two numbers as the approve summary. */
+function whoLine(c) {
+  if (c.withEmail === null) return c.people !== null ? plural(c.people, 'person', 'people') : null;
+  const of = c.people !== null && c.people !== c.withEmail ? ` (of ${fmtNum(c.people)} on the ${(c.lists || []).length === 1 ? 'list' : 'lists'})` : '';
+  return `${plural(c.withEmail, 'person', 'people')} with an email${of}`;
+}
+
 export default function ProposalCard({ c, months = [], onOpenStall, onOpenMonth }) {
   const r = useRequests();
   const st = PROPOSAL_STATUS[c.status] || PROPOSAL_STATUS.proposed;
@@ -237,7 +244,7 @@ export default function ProposalCard({ c, months = [], onOpenStall, onOpenMonth 
             </p>
             {canAsk && target ? (
               <RowActions buttons={buttons} target={target} name={c.short} size="md"
-                context={[c.people !== null ? plural(c.people, 'person', 'people') : null, c.window.from ? fmtWindow(c.window.from, c.window.to || c.window.from) : null].filter(Boolean).join(' · ')} />
+                context={[whoLine(c), c.window.from ? fmtWindow(c.window.from, c.window.to || c.window.from) : null].filter(Boolean).join(' · ')} />
             ) : r.ready || r.actionsError ? (
               <p className="text-sm font-medium text-amber-800">
                 The Approve button is not switched on yet on this dashboard. It appears here once it is.
