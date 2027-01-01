@@ -138,7 +138,7 @@ async function cardRows(db, cardIds) {
 // last 30 minutes, not cancelled, nothing on it come back yet.
 async function openChallan(db, vendorId, challanId = null, { client = null } = {}) {
   const q = `SELECT dc.id, dc.challan_no, dc.challan_date::text AS challan_date, dc.transporter, dc.vehicle_no, dc.lines, dc.total_value,
-      dc.returnable, dc.consignee_name, dc.consignee_address, dc.consignee_gstin, dc.place_of_supply, dc.details, dc.eway_bill_no,
+      dc.returnable, dc.consignee_name, dc.consignee_address, dc.ship_to_address, dc.consignee_gstin, dc.place_of_supply, dc.details, dc.eway_bill_no,
       to_char(dc.created_at AT TIME ZONE 'Asia/Kolkata', 'HH24:MI') AS made_at,
       GREATEST(1, CEIL(EXTRACT(EPOCH FROM (dc.created_at + interval '${GROUP_MINUTES} minutes' - NOW())) / 60))::int AS minutes_left
     FROM delivery_challans dc
@@ -249,6 +249,7 @@ async function checkSend(db, body) {
   const what = coatings.length ? coatings.join(' / ') : 'plating';
   const c = C.clean({
     challan_date: date, consignee_name: vendor.name, consignee_address: join ? join.consignee_address : vendor.address,
+    ship_to_address: join ? (join.ship_to_address || '') : (vendor.shipping_address || ''),
     consignee_gstin: join ? (join.consignee_gstin || '') : (vendor.gstin || ''), place_of_supply: join ? join.place_of_supply : placeOfSupply,
     transporter: join ? join.transporter : porter, vehicle_no: join ? (join.vehicle_no || '') : s(b.vehicle_no, 30), reason: 'job_work',
     eway_bill_no: join ? (join.eway_bill_no || '') : '',
@@ -358,10 +359,10 @@ async function send(db, v, user) {
       no = C.challanNo(fy, seq);
       const { rows: [dc] } = await client.query(`INSERT INTO delivery_challans (challan_no, fy, seq, challan_date, kind, consignee_name,
           consignee_address, consignee_gstin, place_of_supply, transporter, vehicle_no, reason, details, lines, total_value,
-          needs_owner_ok, created_by, returnable, plating_vendor_id)
-        VALUES ($1,$2,$3,$4,'plating',$5,$6,$7,$8,$9,$10,'job_work',$11,$12,$13,FALSE,$14,$15,$16) RETURNING id`,
+          needs_owner_ok, created_by, returnable, plating_vendor_id, ship_to_address)
+        VALUES ($1,$2,$3,$4,'plating',$5,$6,$7,$8,$9,$10,'job_work',$11,$12,$13,FALSE,$14,$15,$16,$17) RETURNING id`,
         [no, fy, seq, ch.challan_date, ch.consignee_name, ch.consignee_address, ch.consignee_gstin || null, ch.place_of_supply,
-          ch.transporter, ch.vehicle_no || null, ch.details, JSON.stringify(ch.lines), ch.total_value, user.id, v.returnable, v.vendor.id]);
+          ch.transporter, ch.vehicle_no || null, ch.details, JSON.stringify(ch.lines), ch.total_value, user.id, v.returnable, v.vendor.id, ch.ship_to_address || null]);
       dcId = dc.id;
       const n = cardIds.length;
       if (v.amount > 0) {

@@ -2990,6 +2990,16 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Debit notes not-needed: migration failed (everything else is migrated):', e.message);
       }
 
+      // ── Plater shipping address (owner, 1 Jan 2027) ──
+      // The challan keeps the plater's bill address (with the GSTIN); where the
+      // porter delivers can be different and prints as "Ship to".
+      try {
+        await pool.query(`ALTER TABLE plating_vendors ADD COLUMN IF NOT EXISTS shipping_address TEXT`);
+        await pool.query(`ALTER TABLE delivery_challans ADD COLUMN IF NOT EXISTS ship_to_address TEXT`);
+      } catch (e) {
+        console.error('Plater shipping address: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {

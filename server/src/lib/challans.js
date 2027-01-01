@@ -75,6 +75,7 @@ function clean(body, { today = todayIst() } = {}) {
     challan_date: str(b.challan_date, 10) || today,
     consignee_name: str(b.consignee_name, 200),
     consignee_address: text(b.consignee_address, 600),
+    ship_to_address: text(b.ship_to_address, 600),
     consignee_gstin: str(b.consignee_gstin, 20).toUpperCase(),
     place_of_supply: str(b.place_of_supply, 80),
     transporter: str(b.transporter, 120),
@@ -255,7 +256,8 @@ function renderChallanHtml(ch, { stamp = null, sign = null } = {}) {
   </tr><tr>
     <td><b>Consignor :</b><br><b>${esc(CONSIGNOR.name)}</b><br>${esc(CONSIGNOR.address)}</td>
     <td><b>Consignee :</b><br><b>${esc(ch.consignee_name)}</b><br>${esc(ch.consignee_address || '').replace(/\n/g, '<br>')}
-      ${ch.consignee_gstin ? `<br><b>GSTIN :</b> ${esc(ch.consignee_gstin)}` : ''}</td>
+      ${ch.consignee_gstin ? `<br><b>GSTIN :</b> ${esc(ch.consignee_gstin)}` : ''}
+      ${ch.ship_to_address ? `<div style="margin-top:4px"><b>Ship to :</b><br>${esc(ch.ship_to_address).replace(/\n/g, '<br>')}</div>` : ''}</td>
   </tr></table>
   <table class="goods"><thead><tr>
     <th style="width:7%">S.N.</th><th>Description of Goods</th><th style="width:10%">HSN</th><th style="width:8%">Qty</th>

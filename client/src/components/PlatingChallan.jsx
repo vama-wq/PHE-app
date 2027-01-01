@@ -425,14 +425,15 @@ export function PlatersBox() {
             <tbody>{vendors.map(v => (
               <tr key={v.id} className={`border-t border-gray-100 ${v.active ? '' : 'text-gray-400'}`}>
                 <td className="px-2 py-1 font-medium">{v.name}{!v.active && ' (not used)'}</td>
-                <td className="px-2 py-1 whitespace-pre-line">{v.address || <span className="text-amber-700">address needed</span>}</td>
+                <td className="px-2 py-1 whitespace-pre-line">{v.address || <span className="text-amber-700">address needed</span>}
+                  {v.shipping_address && <div className="text-xs text-gray-500 mt-0.5"><b>Ship to:</b> {v.shipping_address}</div>}</td>
                 <td className="px-2 py-1">{v.gstin || '—'}</td>
                 <td className="px-2 py-1">{v.one_way ? 'keeps them' : 'come back'}</td>
                 <td className="px-2 py-1"><button className="text-brand-600" title="Edit" onClick={() => setEdit(v)}><Pencil size={14} /></button></td>
               </tr>
             ))}</tbody>
           </table>
-          <button className="btn-ghost btn-sm flex items-center gap-1" onClick={() => setEdit({ name: '', address: '', gstin: '', place_of_supply: '', phone: '', one_way: false, active: true })}><Plus size={13} /> Add a plater</button>
+          <button className="btn-ghost btn-sm flex items-center gap-1" onClick={() => setEdit({ name: '', address: '', shipping_address: '', gstin: '', place_of_supply: '', phone: '', one_way: false, active: true })}><Plus size={13} /> Add a plater</button>
           {edit && <PlaterForm v={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); reload(); }} />}
         </div>
       )}
@@ -462,7 +463,8 @@ function PlaterForm({ v: start, onClose, onSaved }) {
         <div><label className="label">Place of supply</label><input className="input text-sm" value={v.place_of_supply || placeOfSupply(v.gstin)} onChange={e => set('place_of_supply', e.target.value)} placeholder="Gujarat (24)" /></div>
         <div><label className="label">Phone</label><input className="input text-sm" value={v.phone} onChange={e => set('phone', e.target.value)} /></div>
       </div>
-      <div><label className="label">Address * (prints on the challan)</label><textarea className="input text-sm" rows={2} value={v.address} onChange={e => set('address', e.target.value)} /></div>
+      <div><label className="label">Bill address * (as on their bill — prints on the challan with the GSTIN)</label><textarea className="input text-sm" rows={2} value={v.address} onChange={e => set('address', e.target.value)} /></div>
+      <div><label className="label">Shipping address <span className="text-gray-400 font-normal">(where the porter delivers — leave blank if it is the same; prints as "Ship to")</span></label><textarea className="input text-sm" rows={2} value={v.shipping_address || ''} onChange={e => set('shipping_address', e.target.value)} /></div>
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={!!v.one_way} onChange={e => set('one_way', e.target.checked)} /> Keeps the goods (not returnable — e.g. Peena Traders, Teflon)</label>
         {v.id && <label className="flex items-center gap-1.5"><input type="checkbox" checked={v.active === false} onChange={e => set('active', !e.target.checked)} /> No longer used</label>}

@@ -74,16 +74,19 @@ const fail = (res, e, what) => {
 // The plater list (name, address, GSTIN): everyone sees it; owner and accounts keep it.
 router.get('/vendors', authenticate, async (req, res) => {
   const list = await loadVendors(getDB(), { fresh: true });
-  res.json(list.map(v => ({ id: v.id, name: v.name, address: v.address || '', gstin: v.gstin || '', place_of_supply: v.place_of_supply || '',
+  res.json(list.map(v => ({ id: v.id, name: v.name, address: v.address || '', shipping_address: v.shipping_address || '', gstin: v.gstin || '', place_of_supply: v.place_of_supply || '',
     phone: v.phone || '', one_way: !!v.one_way, active: v.active !== false, ready: !!String(v.address || '').trim() })));
 });
 function vendorBody(b) {
   const t = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
-  const v = { name: t(b.name, 80), address: String(b.address ?? '').replace(/\r/g, '').trim().slice(0, 600), gstin: t(b.gstin, 20).toUpperCase(),
-    place_of_supply: t(b.place_of_supply, 80), phone: t(b.phone, 40), one_way: !!b.one_way, active: b.active !== false };
+  const v = { name: t(b.name, 80), address: String(b.address ?? '').replace(/\r/g, '').trim().slice(0, 600),
+    shipping_address: String(b.shipping_address ?? '').replace(/\r/g, '').trim().slice(0, 600), gstin: t(b.gstin, 20).toUpperCase(),
+    place_of_supply: t(b.place_of_supply, 80), phone: t(b.phone, 80), one_way: !!b.one_way, active: b.active !== false };
   if (!v.name) return { error: 'Enter the plater\'s name.' };
   if (v.gstin && !C.GSTIN_RE.test(v.gstin)) return { error: `"${v.gstin}" is not a valid GSTIN — check it, or leave it blank.` };
   if (!v.place_of_supply) v.place_of_supply = C.placeOfSupply(v.gstin);
+  // The same as the bill address = no separate shipping address.
+  if (v.shipping_address.replace(/\s+/g, ' ').toLowerCase() === v.address.replace(/\s+/g, ' ').toLowerCase()) v.shipping_address = '';
   return { value: v };
 }
 router.post('/vendors', authenticate, authorize('owner', 'accounts'), async (req, res) => {
@@ -91,8 +94,8 @@ router.post('/vendors', authenticate, authorize('owner', 'accounts'), async (req
   if (c.error) return res.status(400).json({ error: c.error });
   const v = c.value;
   try {
-    const r = await getDB().get(`INSERT INTO plating_vendors (name, address, gstin, place_of_supply, phone, one_way, active, updated_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [v.name, v.address || null, v.gstin || null, v.place_of_supply || null, v.phone || null, v.one_way, v.active, req.user.id]);
+    const r = await getDB().get(`INSERT INTO plating_vendors (name, address, gstin, place_of_supply, phone, one_way, active, updated_by, shipping_address)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [v.name, v.address || null, v.gstin || null, v.place_of_supply || null, v.phone || null, v.one_way, v.active, req.user.id, v.shipping_address || null]);
     forgetVendors();
     await logActivity(null, null, 'plating_vendor', `Plater added: ${v.name}`, req.user.id);
     res.status(201).json({ id: r.id });
@@ -109,8 +112,8 @@ router.put('/vendors/:id', authenticate, authorize('owner', 'accounts'), async (
   if (c.error) return res.status(400).json({ error: c.error });
   const v = c.value;
   try {
-    await db.run(`UPDATE plating_vendors SET name=$1, address=$2, gstin=$3, place_of_supply=$4, phone=$5, one_way=$6, active=$7, updated_by=$8, updated_at=NOW() WHERE id=$9`,
-      [v.name, v.address || null, v.gstin || null, v.place_of_supply || null, v.phone || null, v.one_way, v.active, req.user.id, old.id]);
+    await db.run(`UPDATE plating_vendors SET name=$1, address=$2, gstin=$3, place_of_supply=$4, phone=$5, one_way=$6, active=$7, updated_by=$8, updated_at=NOW(), shipping_address=$10 WHERE id=$9`,
+      [v.name, v.address || null, v.gstin || null, v.place_of_supply || null, v.phone || null, v.one_way, v.active, req.user.id, old.id, v.shipping_address || null]);
     forgetVendors();
     await logActivity(null, null, 'plating_vendor', `Plater updated: ${v.name}${v.name !== old.name ? ` (was ${old.name})` : ''}`, req.user.id);
     res.json({ message: 'Saved' });
