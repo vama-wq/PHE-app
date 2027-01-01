@@ -225,25 +225,41 @@ export function ChallanDetail({ id, onClose, onChanged }) {
   );
 }
 
-// A plating challan: its cards (which are back), the porter money going and
-// coming, and "Goods came back" for accounts.
+// A plating challan: its cards (pieces sent on it and back), the porter money
+// going and coming, "Goods came back" and "take off" for accounts.
 function PlatingInfo({ ch, canAct, onChanged }) {
   const [back, setBack] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const cards = ch.plating_cards || [];
-  const out = cards.filter(c => !c.returned && c.plating_status === 'out_for_plating');
+  const out = cards.filter(c => !c.returned);
+  // Sent by mistake / added to the wrong challan: the card comes off, In Plating unticks.
+  const takeOff = async (c) => {
+    const why = window.prompt(`Take ${c.job_card_no} (${Number(c.qty)} pcs) off ${ch.challan_no}?\n\nIts In Plating is unticked and the challan is printed again without it. Why?`);
+    if (why == null) return;
+    setError(''); setBusy(true);
+    try { await api.post(`/plating/challans/${ch.id}/remove-card`, { job_card_id: c.job_card_id, reason: why }); onChanged(); }
+    catch (e) { setError(e?.response?.data?.error || 'Could not take it off.'); }
+    setBusy(false);
+  };
   return (
     <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3 space-y-2">
       <div className="text-xs text-violet-900 uppercase tracking-wide">Plating — {ch.returnable ? 'returnable' : 'not returnable (the plater keeps the goods)'} · signed VMS, no stamp</div>
       <div className="flex flex-wrap gap-2">
         {cards.map(c => (
-          <span key={c.job_card_id} className={`text-xs px-2 py-0.5 rounded-full border ${c.returned ? 'bg-green-50 text-green-700 border-green-200' : 'bg-white text-gray-700 border-gray-200'}`}>
-            {c.job_card_no}{c.qty ? ` · ${Number(c.qty)} pcs` : ''}{ch.returnable ? (c.returned ? ' · back' : ' · at the plater') : ''}
+          <span key={c.job_card_id} className={`text-xs px-2 py-0.5 rounded-full border inline-flex items-center gap-1 ${c.returned ? 'bg-green-50 text-green-700 border-green-200' : c.back > 0 ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-white text-gray-700 border-gray-200'}`}>
+            {c.job_card_no} · {Number(c.qty)} pcs
+            {ch.returnable ? (c.returned ? (c.back >= c.qty ? ' · back' : ` · ${c.back} back, rest rejected`) : c.back > 0 ? ` · ${c.back} back, ${c.qty - c.back} at the plater` : ' · at the plater') : ''}
+            {canAct && cards.length > 1 && !c.back && !c.returned && (
+              <button className="ml-1 text-gray-400 hover:text-red-600" disabled={busy} title="Take this card off the challan" onClick={() => takeOff(c)}>×</button>
+            )}
           </span>
         ))}
       </div>
       {(ch.plating_trips || []).length > 0 && (
         <div className="text-xs text-gray-600">Porter: {(ch.plating_trips || []).map(t => `${t.direction === 'sent' ? 'going' : 'back'} ${t.date} — ${t.paid_to}, ₹${money(t.amount)}`).join(' · ')}</div>
       )}
+      {error && <p className="text-sm text-red-600">{error}</p>}
       {canAct && ch.returnable && out.length > 0 && (back
         ? <PlatingReturnPanel challan={ch} onCancel={() => setBack(false)} onDone={() => { setBack(false); onChanged(); }} />
         : <button className="btn-secondary btn-sm" onClick={() => setBack(true)}>Goods came back…</button>)}

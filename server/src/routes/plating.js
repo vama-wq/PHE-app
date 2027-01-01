@@ -130,33 +130,61 @@ router.get('/cards/:id', authenticate, authorize(...MAKERS), async (req, res) =>
   if (!c) return res.status(404).json({ error: 'Job card not found' });
   res.json(c);
 });
-// Where a card is out (stage 17 form): its challan and the other cards on it still out.
+// Where a card's pieces are (stage 16/17 forms): every challan it went on and
+// what is still out on them.
 router.get('/cards/:id/out', authenticate, authorize(...MAKERS), async (req, res) => {
   const r = await PC.outOn(getDB(), parseInt(req.params.id, 10) || 0);
   if (!r) return res.status(404).json({ error: 'Job card not found' });
   res.json(r);
 });
+// One challan's pieces still at the plater (accounts: "Goods came back").
+router.get('/challans/:id/out', authenticate, authorize(...MAKERS), async (req, res) => {
+  const r = await PC.outOfChallan(getDB(), parseInt(req.params.id, 10) || 0);
+  if (!r) return res.status(404).json({ error: 'Plating challan not found' });
+  res.json(r);
+});
+// The challan this plater's goods would join (made in the last 30 minutes).
+router.get('/open-challan', authenticate, authorize(...MAKERS), async (req, res) => {
+  try {
+    const id = parseInt(req.query.vendor_id, 10);
+    res.json(id > 0 ? PC.openSummary(await PC.openChallan(getDB(), id)) : null);
+  } catch (e) { fail(res, e, 'look for an open challan'); }
+});
+// The production list's note per card ("10 of 20 at … · 10 still here").
+router.get('/notes', authenticate, async (req, res) => {
+  try { res.json(await PC.notes(getDB())); } catch (e) { fail(res, e, 'load the plating notes'); }
+});
 
-// Send to the plater: makes the returnable challan, takes the porter's money
-// from Cash in Hand, ticks "In Plating". check_only → just the checks.
+// Send to the plater: makes the returnable challan (or adds to the open one),
+// takes the porter's money from Cash in Hand, ticks "In Plating" on cards with
+// no piece left here. check_only → just the checks, and which cards it completes.
 router.post('/send', authenticate, authorize(...MAKERS), async (req, res) => {
   const db = getDB();
   try {
     const c = await PC.checkSend(db, req.body);
-    if (c.error) return res.status(400).json({ error: c.error });
-    if (req.body?.check_only) return res.json({ ok: true });
+    if (c.error) return res.status(400).json({ error: c.error, code: c.code });
+    if (req.body?.check_only) return res.json({ ok: true, completes: c.value.completes, join: c.value.join, total_value: c.value.challan.total_value });
     res.status(201).json(await PC.send(db, c.value, req.user));
-  } catch (e) { fail(res, e, 'make the plating challan'); }
+  } catch (e) { if (e.code && e.status) return res.status(e.status).json({ error: e.message, code: e.code }); fail(res, e, 'make the plating challan'); }
 });
-// Back from the plater: the return porter's money, ticks "Plating Completed".
+// Back from the plater: pieces per challan, the return porter's money, ticks
+// "Plating Completed" when every piece is back. check_only → which it completes.
 router.post('/return', authenticate, authorize(...MAKERS), async (req, res) => {
   const db = getDB();
   try {
     const c = await PC.checkReturn(db, req.body);
     if (c.error) return res.status(400).json({ error: c.error });
-    if (req.body?.check_only) return res.json({ ok: true });
+    if (req.body?.check_only) return res.json({ ok: true, completes: c.completes });
     res.json(await PC.ret(db, c.value, req.user));
   } catch (e) { fail(res, e, 'enter the return'); }
+});
+// Take one card off a plating challan (owner, accounts).
+router.post('/challans/:id/remove-card', authenticate, authorize('owner', 'accounts', 'admin'), async (req, res) => {
+  try {
+    const r = await PC.removeCard(getDB(), parseInt(req.params.id, 10) || 0, parseInt(req.body?.job_card_id, 10) || 0, req.body?.reason, req.user);
+    if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    res.json({ message: 'Taken off the challan' });
+  } catch (e) { fail(res, e, 'take the card off the challan'); }
 });
 
 // Trip history with what each carried and its share of the transport. A trip

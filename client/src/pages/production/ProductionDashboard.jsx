@@ -31,12 +31,16 @@ export default function ProductionDashboard() {
   const load = async () => {
     setLoading(true);
     try {
-      const [allRes, picksRes] = await Promise.all([
+      const [allRes, picksRes, notesRes] = await Promise.all([
         api.get('/job-cards'),
         api.get('/job-cards/picks/today'),
+        // Part lots at the plater: "10 of 20 at Akshar (EDC-…) · 10 still here to send"
+        api.get('/plating/notes').catch(() => ({ data: {} })),
       ]);
-      setAllCards(allRes.data);
-      setTodayPicks(picksRes.data);
+      const notes = notesRes.data || {};
+      const withNote = (list) => (list || []).map(c => (notes[c.id] ? { ...c, plating_note: notes[c.id] } : c));
+      setAllCards(withNote(allRes.data));
+      setTodayPicks(withNote(picksRes.data));
     } finally {
       setLoading(false);
     }
@@ -285,6 +289,11 @@ function TodayTab({ picks, canManage, onUnpick, onChecklist, onPickMore }) {
                       <AlertTriangle size={11} /> QC Rejected — Rework Required
                     </span>
                   )}
+                  {jc.plating_note && (
+                    <span className="text-xs bg-violet-50 text-violet-800 border border-violet-200 px-2 py-0.5 rounded-full font-medium">
+                      Plating: {jc.plating_note}
+                    </span>
+                  )}
                 </div>
                 <div className="text-sm text-gray-600 mb-1">
                   <Link to={`/orders/${jc.order_id}`} className="text-brand-600 hover:underline font-medium">
@@ -416,6 +425,7 @@ function AllCardsTab({ cards, todayPickIds, canManage, onPick, onUnpick, onCheck
                   {stageLabel && jc.status === 'in_progress' && (
                     <div className="text-xs text-gray-400 mt-0.5">{stageLabel}</div>
                   )}
+                  {jc.plating_note && <div className="text-xs text-violet-700 mt-0.5">Plating: {jc.plating_note}</div>}
                   {jc.active_query_no && (
                     <div className="mt-1">
                       <Link to={`/customer-queries/${jc.active_query_id}`}
@@ -709,6 +719,7 @@ function ChecklistModal({ card, onClose, onSave }) {
             <div>
               <dt className="text-xs text-gray-500 font-medium uppercase">Current Stage</dt>
               <dd className="text-sm text-blue-700 font-medium mt-0.5">{getStageLabel(card.current_stage, card)}</dd>
+              {card.plating_note && <dd className="text-xs text-violet-700 mt-0.5">Plating: {card.plating_note}</dd>}
             </div>
           )}
           {card.file_name && (
@@ -1688,10 +1699,17 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
           <label className="block text-sm font-medium text-gray-700 mb-1">Plater</label>
           <div className="text-sm text-gray-700 bg-gray-50 px-3 py-2 rounded-lg border border-gray-200 flex items-center gap-3">
             <span className="flex-1">{stageData.worker_name || '—'}</span>
-            {platingOut?.challan_id && (
-              <button className="btn-secondary btn-sm flex items-center gap-1" onClick={() => openChallanPrint(platingOut.challan_id)}>Challan {platingOut.challan_no} — download</button>
-            )}
+            {(platingOut?.challans || []).map(ch => (
+              <button key={ch.challan_id} className="btn-secondary btn-sm flex items-center gap-1" onClick={() => openChallanPrint(ch.challan_id)}>Challan {ch.challan_no} — download</button>
+            ))}
           </div>
+          {/* Remade pieces (or pieces held back) still here after In Plating was ticked */}
+          {platingOut?.card?.to_send > 0 && canManage && (
+            <div className="mt-3">
+              <p className="text-xs text-violet-800 mb-2">{platingOut.card.to_send} piece{platingOut.card.to_send > 1 ? 's are' : ' is'} still here to send for plating.</p>
+              <PlatingSendPanel cardId={card.id} onDone={() => onSaved()} />
+            </div>
+          )}
         </div>
       )}
 
@@ -2271,12 +2289,12 @@ function StageDetailView({ card, stageDef, stageData, stageMap, onBack, onSaved 
       {isPlatingPanel && canManage && (
         <div className="mt-4">
           {stageDef.no === PLATING_STAGE ? (
-            <PlatingSendPanel cardId={card.id} onVendorChange={setWorkerName}
+            <PlatingSendPanel cardId={card.id} onVendorChange={setWorkerName} pendingRejected={rejQtyInt}
               ready={canMarkDone() || (needsWorker && !workerName.trim() && canMarkDoneIgnoringWorker())}
               notReadyHint={'Finish the stage first (the photo after 6 pm, or the rejection photo).'}
               beforeSend={(vendorName) => saveStage(vendorName)} onDone={() => onSaved()} />
           ) : (
-            <PlatingReturnPanel cardId={card.id}
+            <PlatingReturnPanel cardId={card.id} pendingRejected={rejQtyInt}
               ready={canMarkDone()} notReadyHint={needsWorker && !workerName.trim() ? 'Pick who did this stage first.' : 'Finish the stage first (the photo after 6 pm, or the rejection photo).'}
               beforeSave={() => saveStage()} onDone={() => onSaved()} />
           )}
