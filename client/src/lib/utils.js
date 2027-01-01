@@ -9,6 +9,12 @@ export const WORKER_NAME_STAGES = new Set([1,2,3,4,5,6,7,8,9,10,11,12,14,15,16,1
 export const PLATING_STAGE = 16;
 // The plater list now comes from the server (GET /plating/vendors — usePlatingVendors in components/PlatingChallan.jsx).
 export const PLATING_COMPANIES = ['A S Plating', 'Aesha Plating', 'Accurate Plater', 'Akshar Enterprise', 'Plasto Coat', 'Peena Traders'];
+// Tube Material dropdown on order lines (owner, 1 Jan 2027): copper tube is
+// always 0.5 mm, so the 0.6 mm copper item is hidden from the list. The item
+// itself stays in Inventory (its history is kept).
+export const HIDDEN_TUBES = new Set(['TUB-CU-038-T06']);
+export const orderTubeItems = (items) => (items || []).filter(i =>
+  (i.category || '').toLowerCase().trim() === 'tube' && !HIDDEN_TUBES.has(i.item_code));
 // Stages that have an optional scrap value
 export const SCRAP_VALUE_STAGES = new Set([1, 3, 4, 5, 11, 21, 26]);
 

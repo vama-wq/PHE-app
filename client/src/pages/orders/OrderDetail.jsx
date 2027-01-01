@@ -10,7 +10,7 @@ import InventoryEditModal from '../../components/InventoryEditModal';
 import HeaterFittingsPicker, { FittingsText } from '../../components/HeaterFittings';
 import { isBrazedHeater, normalizeFittings, fittingsChosen } from '../../lib/heaterFittings';
 import TerminalPinsBox, { TERMINAL_ROLES } from '../../components/TerminalPinsBox';
-import { fmtDate, fmtDateTime, ACTIVITY_ICONS, ROLE_COLORS, ROLE_LABELS, transliterateHindi, transliterateGujarati, ORDER_TYPE_COLORS, orderTypeLabel, reuseListNote, TERMINAL_GROUPS, noInventoryItem } from '../../lib/utils';
+import { fmtDate, fmtDateTime, ACTIVITY_ICONS, ROLE_COLORS, ROLE_LABELS, transliterateHindi, transliterateGujarati, ORDER_TYPE_COLORS, orderTypeLabel, reuseListNote, TERMINAL_GROUPS, noInventoryItem, orderTubeItems } from '../../lib/utils';
 import { printJobCardSlip } from '../../lib/printJobCardSlip';
 import { splitQuantity, MAX_CARD_QTY, SPLIT_MARKER } from '../../lib/jobCardSplit';
 import { compressImages } from '../../lib/compressImage';
@@ -1643,8 +1643,7 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
     if (!pid) { setCopyFromItemId(null); setReuseTubeLocked(false); return; }
     const p = prevItems.find(x => String(x.id) === String(pid));
     if (!p) return;
-    const realTube = !!p.tube_material
-      && inventoryItems.some(i => (i.category || '').toLowerCase().trim() === 'tube' && i.item_code === p.tube_material);
+    const realTube = !!p.tube_material && orderTubeItems(inventoryItems).some(i => i.item_code === p.tube_material);
     setReuseTubeLocked(realTube);
     setF({
       product_code: p.product_code || '', drawing_number: p.drawing_number || '',
@@ -1684,8 +1683,9 @@ function ItemModal({ item, orderId, orderType, customerId, onClose, onSave }) {
   const setInvQty = (id, qty) => setSelectedInventory(prev => ({ ...prev, [id]: qty }));
   const selectedInventoryItems = inventoryItems.filter(i => i.id in selectedInventory);
 
-  // Tube Material options come from the "Tube" inventory category (stores the item code).
-  const tubeItems = inventoryItems.filter(i => (i.category || '').toLowerCase().trim() === 'tube');
+  // Tube Material options come from the "Tube" inventory category (stores the item code),
+  // less the hidden ones (copper 0.6 mm — owner, 1 Jan 2027).
+  const tubeItems = orderTubeItems(inventoryItems);
 
   const addFiles = async (e) => {
     const files = await compressImages(e.target.files);

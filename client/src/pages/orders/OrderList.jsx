@@ -6,7 +6,7 @@ import { useAuthStore } from '../../store/authStore';
 import StatusBadge from '../../components/ui/StatusBadge';
 import Modal from '../../components/ui/Modal';
 import FileUpload from '../../components/ui/FileUpload';
-import { fmtDate, downloadExcel, STATUS_LABELS, orderTypeLabel, reuseListNote } from '../../lib/utils';
+import { fmtDate, downloadExcel, STATUS_LABELS, orderTypeLabel, reuseListNote, orderTubeItems } from '../../lib/utils';
 import HeaterFittingsPicker, { FittingsText } from '../../components/HeaterFittings';
 import { isBrazedHeater, normalizeFittings, fittingsChosen } from '../../lib/heaterFittings';
 
@@ -341,8 +341,9 @@ function ItemModal({ item, images: initialImages = [], orderType, customerId, on
 
   const selectedInventoryItems = inventoryItems.filter(i => i.id in selectedInventory);
 
-  // Tube Material options come from the "Tube" inventory category (stores the item code).
-  const tubeItems = inventoryItems.filter(i => (i.category || '').toLowerCase().trim() === 'tube');
+  // Tube Material options come from the "Tube" inventory category (stores the item code),
+  // less the hidden ones (copper 0.6 mm — owner, 1 Jan 2027).
+  const tubeItems = orderTubeItems(inventoryItems);
 
   const filteredProducts = products.filter(p =>
     (p.product_code || '').toLowerCase().includes(productSearch.toLowerCase()) ||
