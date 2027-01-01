@@ -1357,7 +1357,7 @@ router.put('/:id/checklist/:stage', authenticate, authorize('production', 'owner
   // the return porter entry away when no other card shared that trip.
   if (!done && !isFg && stageNo === 16) {
     const live = await require('../lib/platingChallan').liveChallanFor(db, jobCardId);
-    if (live) return res.status(400).json({ error: `${jcCard.job_card_no} went to the plater on challan ${live.challan_no}. To undo, accounts cancel that challan in Delivery Challans — then tick In Plating again for a new one.`, code: 'PLATING_CHALLAN' });
+    if (live) return res.status(400).json({ error: `${jcCard.job_card_no} went to the plater on challan ${live.challan_no}. To undo, accounts take this card off that challan (or cancel the challan) in Delivery Challans — then send it again.`, code: 'PLATING_CHALLAN' });
   }
   if (!done && !isFg && stageNo === 17) {
     try { await require('../lib/platingChallan').undoReturnFor(db, jobCardId, req.user.id); }

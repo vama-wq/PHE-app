@@ -23,13 +23,19 @@ const STAGE_WORD = (st) => ({ qc_pending: 'at QC pending', inventory_qc: 'at Inv
 
 const LIST_SQL = `SELECT dc.*, dc.challan_date::text AS challan_date, dc.returned_on::text AS returned_on, o.order_code, jc.job_card_no, jc.status AS job_card_status, q.query_no, po.po_number,
     cu.name AS created_by_name, ok.name AS owner_ok_by_name, cx.name AS cancelled_by_name,
-    -- A plating challan: its cards (and which are back) and the porter money on it.
-    CASE WHEN dc.kind = 'plating' THEN (SELECT json_agg(json_build_object('job_card_id', i.job_card_id, 'job_card_no', j.job_card_no, 'qty', i.qty,
-        'plating_status', j.plating_status,
-        'returned', EXISTS (SELECT 1 FROM plating_trip_items r JOIN plating_trips rt ON rt.id = r.trip_id
-                            WHERE rt.direction = 'returned' AND r.challan_id = dc.id AND r.job_card_id = i.job_card_id)) ORDER BY j.job_card_no)
-      FROM plating_trip_items i JOIN plating_trips t ON t.id = i.trip_id LEFT JOIN job_cards j ON j.id = i.job_card_id
-      WHERE t.challan_id = dc.id AND t.direction = 'sent') END AS plating_cards,
+    -- A plating challan: its cards — pieces sent on it, back on it (1 Jan 2027:
+    -- part lots and part returns) — and the porter money on it.
+    CASE WHEN dc.kind = 'plating' THEN (SELECT json_agg(json_build_object('job_card_id', x.job_card_id, 'job_card_no', j.job_card_no,
+        'qty', x.sent, 'back', x.back, 'plating_status', j.plating_status,
+        's17', COALESCE((SELECT done FROM production_checklist p17 WHERE p17.job_card_id = x.job_card_id AND p17.stage_no = 17), 0),
+        'returned', x.back >= x.sent OR COALESCE((SELECT done FROM production_checklist p17 WHERE p17.job_card_id = x.job_card_id AND p17.stage_no = 17), 0) = 1)
+        ORDER BY j.job_card_no)
+      FROM (SELECT i.job_card_id,
+              COALESCE(SUM(i.qty) FILTER (WHERE t.direction = 'sent'), 0)::int AS sent,
+              COALESCE(SUM(i.qty) FILTER (WHERE t.direction = 'returned'), 0)::int AS back
+            FROM plating_trip_items i JOIN plating_trips t ON t.id = i.trip_id
+            WHERE i.challan_id = dc.id GROUP BY i.job_card_id) x
+      LEFT JOIN job_cards j ON j.id = x.job_card_id WHERE x.sent > 0) END AS plating_cards,
     CASE WHEN dc.kind = 'plating' THEN (SELECT json_agg(json_build_object('direction', t.direction, 'paid_to', t.paid_to,
         'amount', t.transport_cost, 'date', t.trip_date::text) ORDER BY t.id)
       FROM plating_trips t WHERE t.id IN (SELECT trip_id FROM plating_trip_items WHERE challan_id = dc.id)) END AS plating_trips
