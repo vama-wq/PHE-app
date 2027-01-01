@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import api, { uploadApi } from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
-import { fmtDate, fmtDateTime, ROLE_COLORS, ROLE_LABELS, istTodayInput, sameUnit, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, fmtDateSpan, intoStockQty } from '../../lib/utils';
+import { fmtDate, fmtDateTime, ROLE_COLORS, ROLE_LABELS, istTodayInput, sameUnit, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, fmtDateSpan, intoStockQty, piecesToLength, mmPerUnit } from '../../lib/utils';
 import Modal from '../../components/ui/Modal';
 import FileUpload from '../../components/ui/FileUpload';
 import {
@@ -159,6 +159,11 @@ export default function PurchaseOrderDetail() {
           <p className="text-sm text-gray-500 mb-4">
             For each received item, add a material image and the weight of 10 pcs, then approve (or reject). A line bought in another unit converts into the item's unit by itself.
           </p>
+          {po.items.some(i => i.received && !i.qc_status) && (
+            <button className="btn-secondary btn-sm text-xs mb-3" onClick={() => printQcReportForm(id)}>
+              Print QC report form ({po.items.filter(i => i.received && !i.qc_status).length} item{po.items.filter(i => i.received && !i.qc_status).length === 1 ? '' : 's'})
+            </button>
+          )}
           <div className="space-y-2.5">
             {po.items.map(item => (
               <ItemQCRow key={item.id} poId={id} item={item} canQC={canQC} onDone={load} />
@@ -343,6 +348,11 @@ export default function PurchaseOrderDetail() {
           <p className="text-xs text-gray-400 mb-4">
             Receive each item as it arrives (attach its invoice), then QC it — material image + weight of 10 pcs (or the unit conversion) are required to approve.
           </p>
+          {canQC && po.items.some(i => i.received && !i.qc_status) && (
+            <button className="btn-secondary btn-sm text-xs mb-3" onClick={() => printQcReportForm(id)}>
+              Print QC report form ({po.items.filter(i => i.received && !i.qc_status).length} item{po.items.filter(i => i.received && !i.qc_status).length === 1 ? '' : 's'})
+            </button>
+          )}
           <div className="space-y-2.5">
             {po.items.map(item => (
               <ItemQCRow key={item.id} poId={id} item={item} canQC={canQC} onDone={load} showCosts isOwner={user.role === 'owner'}
@@ -1518,6 +1528,46 @@ function PackagingNoGst({ po, onSaved }) {
   );
 }
 
+// What Claude read from the QC report photo: how the quantity was worked out,
+// and everything to look at before approving (owner, 1 Jan 2027).
+function QcReportReadout({ data }) {
+  const read = data?.read || {}, pr = data?.proposal || {};
+  const flags = pr.flags || [], info = pr.info || [];
+  if (!read.readable) {
+    return <p className="text-xs text-red-600 mt-1.5">{flags[0] || read.notes || 'The report could not be read — fill the QC in by hand.'}</p>;
+  }
+  return (
+    <div className="mt-1.5 space-y-1">
+      {pr.observations && <p className="text-[11px] text-gray-700"><b>Read:</b> {pr.observations.replace(/^QC report: /, '')}</p>}
+      {info.map((t, i) => <p key={i} className="text-[11px] text-teal-700">{t}</p>)}
+      {flags.length > 0 ? (
+        <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+          <b>Look at before approving:</b>
+          <ul className="list-disc pl-4">{flags.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        </div>
+      ) : <p className="text-[11px] text-green-700">Nothing on the report differs from this PO line.</p>}
+      <p className="text-[10px] text-gray-400">Filled in below from the report — change anything that is wrong before you approve.</p>
+    </div>
+  );
+}
+
+// The blank Raw Material QC Report for every item of this PO waiting for QC —
+// as few pages as fit (owner, 1 Jan 2027). Opened at the click so the browser
+// does not block the tab.
+async function printQcReportForm(poId) {
+  const w = window.open('', '_blank');
+  try {
+    const r = await api.get(`/purchase-orders/${poId}/qc-report-sheet`, { responseType: 'text' });
+    if (!w) { alert('Allow pop-ups for this site to open the QC report form.'); return; }
+    w.document.open(); w.document.write(r.data); w.document.close();
+  } catch (e) {
+    if (w) w.close();
+    let msg = 'Could not open the QC report form.';
+    try { msg = JSON.parse(e.response?.data || '{}').error || msg; } catch { /* not JSON */ }
+    alert(msg);
+  }
+}
+
 function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClose = isOwner, igstPercent = 0, canSetConversion = false }) {
   // Bought in another unit from the one the item is stocked in (copper tube:
   // kg on the PO, feet in stock) — the "weight of 10" box then holds what 10 of
@@ -1534,6 +1584,10 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
   const byWeight = converts && weightPieceRule(item.unit, stockUnit);
   const needsSaved = converts && needsSavedConversion(item.unit, stockUnit);
   const saved = needsSaved && Number(item.unit_conversion) > 0 ? Number(item.unit_conversion) : null;
+  // Tube bought in pieces: the length of each piece QC writes on the QC report
+  // converts it (owner, 1 Jan 2027) — no figure saved on the item.
+  const byPieceLen = converts && piecesToLength(item.unit, stockUnit);
+  const isTube = /^\s*tube\s*$/i.test(item.item_category || '');
   // A line QC'd before 23 Dec 2026 that had QC type the conversion itself.
   const legacyConv = converts && !fixed && !byWeight && item.stock_qty_in == null && item.qc_status != null;
   const [convInput, setConvInput] = useState('');
@@ -1547,7 +1601,11 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
     catch (e) { alert(e.response?.data?.error || 'Failed'); }
     finally { setConvSaving(false); }
   };
-  const convSetter = needsSaved ? (
+  const convSetter = byPieceLen ? (
+    <div className="mt-1.5 text-xs rounded-lg px-2 py-1.5 border border-gray-200 bg-gray-50 text-gray-600">
+      Bought in {item.unit}, stocked in {stockUnit}: QC enters the <b>length of each piece</b> from the QC report — pieces × length go into stock.
+    </div>
+  ) : needsSaved ? (
     <div className={`mt-1.5 text-xs rounded-lg px-2 py-1.5 border ${saved ? 'border-gray-200 bg-gray-50 text-gray-600' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
       {saved
         ? <>Conversion (saved on the item): <b>1 {item.unit} = {saved} {stockUnit}</b> — converts by itself at QC.</>
@@ -1609,6 +1667,35 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
   const [rejPhotos, setRejPhotos] = useState([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  // The filled Raw Material QC Report (owner, 1 Jan 2027): QC adds its photo,
+  // Claude reads it and fills the form, QC checks and approves.
+  const [report, setReport] = useState(null);
+  const [reportRead, setReportRead] = useState(null);   // { read, proposal }
+  const [readingReport, setReadingReport] = useState(false);
+  const [pieceLen, setPieceLen] = useState('');
+  const readReport = async (f) => {
+    setReport(f); setReportRead(null);
+    if (!f) return;
+    setReadingReport(true);
+    try {
+      const fd = new FormData();
+      fd.append('qc_report', f);
+      const { data } = await uploadApi.post(`/purchase-orders/${poId}/items/${item.id}/read-qc-report`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+      setReportRead(data);
+      const pr = data?.proposal || {};
+      if (data?.read?.readable) {
+        if (pr.mode) setMode(pr.mode);
+        if (pr.accepted_qty != null) setReceivedQty(String(pr.accepted_qty));
+        if (pr.piece_length_mm) setPieceLen(String(pr.piece_length_mm));
+        if (pr.observations) setObservations(pr.observations);
+        if (pr.weighed_kg) { setConvCount(String(pr.weighed_pcs || 10)); setWeight10(String(pr.weighed_kg)); }
+        if (pr.rejected_qty != null) setRejectedQty(String(pr.rejected_qty));
+        if (pr.rejection_reason) setRejectReason(pr.rejection_reason);
+      }
+    } catch (e) {
+      setReportRead({ read: { readable: false }, proposal: { flags: [e.response?.data?.error || 'The report could not be read — fill the QC in by hand.'], info: [] } });
+    } finally { setReadingReport(false); }
+  };
 
   // Owner only (27 Oct 2026): a QC done wrongly goes back to be done again —
   // what it put into stock comes back out and the line waits for QC.
@@ -1670,6 +1757,8 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
             <a key={p.id} className="text-brand-600 hover:underline" href={`/uploads/${p.file_path}`} target="_blank" rel="noopener noreferrer">photo {i + 1}</a>
           ))}
           {item.invoice_file && <a className="text-brand-600 hover:underline" href={`/uploads/${item.invoice_file}`} target="_blank" rel="noopener noreferrer">invoice</a>}
+          {item.qc_report_file && <a className="text-brand-600 hover:underline" href={`/uploads/${item.qc_report_file}`} target="_blank" rel="noopener noreferrer">QC report</a>}
+          {Number(item.qc_piece_length_mm) > 0 && <span>{Number(item.qc_piece_length_mm)} mm each piece</span>}
         </div>
         {costLine}
       </div>
@@ -1734,11 +1823,13 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
 
   const submit = async () => {
     setError('');
+    if (mode !== 'rejected' && isTube && !report) return setError('Add the photo of the filled QC report first — every tube line needs it');
+    if (mode !== 'rejected' && byPieceLen && !(Number(pieceLen) > 0)) return setError('Enter the length of each piece in mm (from the QC report)');
     if (mode !== 'rejected') {
       if (!image) return setError('Material image is required');
       if (!(Number(convCount) > 0)) return setError('Enter how many pcs were weighed');
       if (!weight10 || Number(weight10) <= 0) return setError(`Enter the weight of the ${convCount || 10} pcs`);
-      if (needsSaved && !saved) return setError(`No conversion is saved for this item yet (1 ${item.unit} = ? ${stockUnit}). Owner or accounts set it on this line first.`);
+      if (needsSaved && !saved && !byPieceLen) return setError(`No conversion is saved for this item yet (1 ${item.unit} = ? ${stockUnit}). Owner or accounts set it on this line first.`);
       if (!receivedQty || Number(receivedQty) <= 0) return setError('Enter the accepted quantity');
     }
     if (mode !== 'approved') {
@@ -1757,6 +1848,8 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
         rejPhotos.forEach(p => fd.append('rejection_photos', p));
       }
       if (mode === 'rejected') fd.append('rejection_action', rejectAction);
+      if (report) { fd.append('qc_report', report); if (reportRead) fd.append('qc_report_read', JSON.stringify(reportRead)); }
+      if (Number(pieceLen) > 0) fd.append('piece_length_mm', pieceLen);
       await uploadApi.post(`/purchase-orders/${poId}/items/${item.id}/qc`, fd, { headers: { 'Content-Type': 'multipart/form-data' } });
       onDone();
     } catch (e) { setError(e.response?.data?.error || 'Failed'); setSaving(false); }
@@ -1830,6 +1923,15 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
       )}
       {open && canQC && (
         <div className="mt-3 space-y-2.5 border-t border-gray-200 pt-3">
+          <div className={`rounded-lg border px-2.5 py-2 bg-white ${isTube ? 'border-purple-300' : 'border-gray-200'}`}>
+            <label className="label text-xs">
+              Photo of the filled QC report {isTube ? <span className="text-red-500">*</span> : <span className="text-gray-400 font-normal">(optional)</span>}
+              <span className="text-gray-400 font-normal"> — Claude reads it and fills the form below; you check and approve</span>
+            </label>
+            <FileUpload onFile={readReport} accept=".jpg,.jpeg,.png,.webp" label="Select the QC report photo" />
+            {readingReport && <p className="text-xs text-purple-700 mt-1.5">Reading the report…</p>}
+            {reportRead && <QcReportReadout data={reportRead} />}
+          </div>
           {(item.set_parts || []).length > 0 && (
             <p className="text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1.5">
               Bought as a set: each {item.item_code || 'piece'} comes with {(item.set_parts || []).map(sp => `${sp.per} ${sp.item_code}`).join(' and ')}.
@@ -1870,6 +1972,12 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
                 <input className="input text-sm" type="number" step="any" min="0" value={receivedQty} onChange={e => setReceivedQty(e.target.value)} placeholder={`ordered: ${item.qty}`} />
                 <p className="text-xs text-gray-400 mt-0.5">Only this quantity is added to inventory.</p>
               </div>
+              {byPieceLen && (
+                <div>
+                  <label className="label text-xs">Length of each piece (mm) <span className="text-red-500">*</span></label>
+                  <input className="input text-sm" type="number" step="any" min="0" value={pieceLen} onChange={e => setPieceLen(e.target.value)} placeholder="e.g. 810 — from the QC report" />
+                </div>
+              )}
               <div>
                 {(
                   <>
@@ -1892,6 +2000,11 @@ function ItemQCRow({ poId, item, canQC, onDone, showCosts, isOwner, canShortClos
                 {(() => {
                   if (!converts) return null;
                   const acc = Number(receivedQty);
+                  if (byPieceLen) {
+                    const L = Number(pieceLen);
+                    if (!(acc > 0) || !(L > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: pieces × the length of each piece.</p>;
+                    return <p className="text-[11px] text-teal-700 mt-1">{acc} {item.unit} × {L} mm = <b>{intoStockQty(acc * L / mmPerUnit(stockUnit), stockUnit).toLocaleString('en-IN')} {stockUnit}</b> into stock</p>;
+                  }
                   if (needsSaved) {
                     if (!saved) return <p className="text-[11px] text-red-600 mt-1">Bought in {item.unit}, stocked in {stockUnit}: no conversion is saved for this item yet — owner or accounts set it on this line before QC.</p>;
                     if (!(acc > 0)) return <p className="text-[11px] text-gray-400 mt-0.5">Stock comes in in {stockUnit}: 1 {item.unit} = {saved} {stockUnit} (saved on the item).</p>;

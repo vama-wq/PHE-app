@@ -156,6 +156,7 @@ async function consumeFifo(db, itemId, qty, { type, note, userId, jobCardId = nu
   const newStock = r4((Number(inv.current_stock) || 0) - q);
   // Log the transaction FIRST — if it's rejected, stock/lots stay untouched.
   await logFifoMove(db, { itemId, type, q, newStock, note, userId, jobCardId, orderItemId, source });
+  await require('./stockAlerts').tubeBelowZero(db, itemId, Number(inv.current_stock) || 0, newStock, { note, jobCardId });
   const lots = await db.all(
     'SELECT id, qty_remaining FROM inventory_fifo_lots WHERE item_id=$1 AND qty_remaining > 0 ORDER BY received_at ASC, id ASC',
     [itemId]

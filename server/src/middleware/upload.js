@@ -170,10 +170,11 @@ const uploaders = {
 const purchaseItemQCFields = uploaders.purchaseItemQC.upload.fields([
   { name: 'image', maxCount: 1 },
   { name: 'rejection_photos', maxCount: 10 },
+  { name: 'qc_report', maxCount: 1 },   // the filled Raw Material QC Report (owner, 1 Jan 2027)
 ]);
 async function pushPurchaseItemQCFields(req, res, next) {
   const groups = req.files || {};
-  const all = [...(groups.image || []), ...(groups.rejection_photos || [])];
+  const all = [...(groups.image || []), ...(groups.rejection_photos || []), ...(groups.qc_report || [])];
   try {
     for (const f of all) {
       f.filename = storageFilename(f.originalname);
@@ -225,6 +226,7 @@ module.exports = {
   uploadPurchaseReceive: [purchaseReceiveFields, pushPurchaseReceiveFields],
   // The invoice is read (not stored) before the receive is saved — memory only.
   parseInvoiceOnly:      uploaders.purchaseInvoice.upload.single('invoice'),
+  parseQcReportOnly:     uploaders.purchaseItemQC.upload.single('qc_report'),   // read only; stored by the QC itself
   uploadPurchaseItemQC:  [uploaders.purchaseItemQC.upload.single('image'),   uploaders.purchaseItemQC.pushToStorage],
   uploadPurchaseItemQCFields: [purchaseItemQCFields, pushPurchaseItemQCFields],
   uploadDebitNote:       [uploaders.debitNote.upload.single('file'),         uploaders.debitNote.pushToStorage],

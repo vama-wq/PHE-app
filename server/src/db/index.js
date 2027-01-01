@@ -3000,6 +3000,18 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Plater shipping address: migration failed (everything else is migrated):', e.message);
       }
 
+      // ── Raw Material QC Report photo at purchase QC, read by Claude (owner, 1 Jan 2027) ──
+      // The photo, what was read from it, and the length of each piece for
+      // tube bought in pieces (pieces × length into stock).
+      try {
+        await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS qc_report_file TEXT`);
+        await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS qc_report_original_name TEXT`);
+        await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS qc_report_read JSONB`);
+        await pool.query(`ALTER TABLE purchase_order_items ADD COLUMN IF NOT EXISTS qc_piece_length_mm NUMERIC`);
+      } catch (e) {
+        console.error('Purchase QC report: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {

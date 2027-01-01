@@ -91,6 +91,8 @@ function rules(role, uid) {
 
   // ── Inventory ──
   if (is('owner')) add('inventory', 'items awaiting your approval', `SELECT COUNT(*)::int n FROM inventory_items WHERE approval_status='pending_approval'`);
+  // Tube below zero (owner, 1 Jan 2027): something came in wrong or the wrong tube was taken.
+  if (is('owner')) add('inventory', 'tubes below zero', `SELECT COUNT(*)::int n FROM inventory_items WHERE category ~* '^\\s*tube\\s*$' AND current_stock < 0`);
 
   // ── Purchases ──
   if (is('owner', 'admin', 'accounts')) {

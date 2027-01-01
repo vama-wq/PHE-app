@@ -422,6 +422,11 @@ export const intoStockQty = (qty, stockUnit) => {
   const n = Number(qty) || 0;
   return isPieceUnit(stockUnit) ? Math.round(n) : Math.round(n * 100) / 100;
 };
+// Bought in pieces, stocked by length (tube cut to 810 mm pieces): QC enters the
+// length of each piece from the QC report (owner, 1 Jan 2027). Mirrors the
+// server's resolveConversion.
+export const piecesToLength = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit) && isPieceUnit(poUnit) && !!LENGTH_MM[unitKey(stockUnit)];
+export const mmPerUnit = (u) => LENGTH_MM[unitKey(u)] || null;
 export const needsSavedConversion = (poUnit, stockUnit) => !sameUnit(poUnit, stockUnit)
   && !lengthRatio(poUnit, stockUnit) && !weightPieceRule(poUnit, stockUnit);
 // Weighed lines: a difference within 0.5% is scale noise (owner, 3 Oct 2026).

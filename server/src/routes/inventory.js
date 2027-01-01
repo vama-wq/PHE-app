@@ -43,6 +43,12 @@ router.get('/low-stock', authenticate, async (req, res) => {
 });
 
 // Existing category labels for the add/edit item dropdown
+// Every tube below zero, with the move that took it under (owner, 1 Jan 2027).
+router.get('/below-zero', authenticate, authorize('owner', 'admin', 'design'), async (req, res) => {
+  try { res.json(await require('../lib/stockAlerts').tubesBelowZero(getDB())); }
+  catch (e) { console.error('[inventory/below-zero]', e.message); res.json([]); }
+});
+
 router.get('/categories', authenticate, async (req, res) => {
   const rows = await getDB().all(
     `SELECT DISTINCT TRIM(category) AS category FROM inventory_items
@@ -353,6 +359,8 @@ router.post('/:id/transactions', authenticate, authorize('owner', 'design', 'adm
   );
 
   await db.run('UPDATE inventory_items SET current_stock=$1 WHERE id=$2', [newStock, req.params.id]);
+  if (!isInbound) await require('../lib/stockAlerts').tubeBelowZero(db, item.id, Number(item.current_stock) || 0, newStock,
+    { note: `${transaction_type === 'adjustment' ? 'Adjustment' : transaction_type.replace(/_/g, ' ')} of ${quantity} entered by hand${notes ? ` ("${String(notes).slice(0, 120)}")` : ''}` });
 
   if (job_card_id && transaction_type === 'dispatch_to_production') {
     const jc = await db.get('SELECT order_id FROM job_cards WHERE id=$1', [job_card_id]);

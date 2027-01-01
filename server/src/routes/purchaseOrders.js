@@ -3,10 +3,11 @@ const { setParts, setPartsFor } = require('../lib/inventorySets');
 const { clientDb } = require('../lib/bomCorrection');
 const { getDB, logActivity } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
-const { uploadPurchaseQC, uploadPurchaseInvoice, uploadPurchaseReceive, uploadPurchaseItemQC, uploadPurchaseItemQCFields, uploadDebitNote, uploadChatAttachments, parseInvoiceOnly, downloadFromStorage, uploadToStorage, storageFilename } = require('../middleware/upload');
+const { uploadPurchaseQC, uploadPurchaseInvoice, uploadPurchaseReceive, uploadPurchaseItemQC, uploadPurchaseItemQCFields, uploadDebitNote, uploadChatAttachments, parseInvoiceOnly, parseQcReportOnly, downloadFromStorage, uploadToStorage, storageFilename } = require('../middleware/upload');
 const { markCancelled } = require('../lib/cancelledBill');
 const { readInvoice } = require('../lib/invoiceReader');
-const { sameUnit, unitKey, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, intoStockQty } = require('../lib/units');
+const { readQcReport, proposeFromReport, printQcReportSheet } = require('../lib/qcReportReader');
+const { sameUnit, unitKey, lengthRatio, weightPieceRule, weightStockPerPo, needsSavedConversion, weighAllowance, intoStockQty, isPieceUnit, LENGTH_MM } = require('../lib/units');
 const { createNotification } = require('./notifications');
 // Owner actions shared with the WhatsApp reply dispatcher (same code, both paths).
 const poActions = require('../services/actions/purchaseOrders');
@@ -42,10 +43,18 @@ function sendActionError(res, result, oldMessages = {}) {
 // Returns { same: true }, { same: false, stockPerPo, how, note } (stock units
 // one PO unit makes), or { missing: 'weight' | 'saved' }.
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
-async function resolveConversion(db, poUnit, stockUnit, itemId, kgPer10) {
+async function resolveConversion(db, poUnit, stockUnit, itemId, kgPer10, pieceLenMm = null) {
   if (sameUnit(poUnit, stockUnit)) return { same: true };
   const len = lengthRatio(poUnit, stockUnit);   // PO units in one stock unit
   if (len) return { same: false, how: 'length', stockPerPo: 1 / len, note: `1 ${stockUnit} = ${round6(len)} ${poUnit}` };
+  // Bought in pieces, stocked by length (tube cut to 810 mm pieces): the length
+  // of each piece QC wrote on the QC report, for this delivery only — piece
+  // lengths change from lot to lot, so a figure saved on the item would be
+  // wrong the next time (owner, 1 Jan 2027).
+  const lenMm = LENGTH_MM[unitKey(stockUnit)];
+  if (isPieceUnit(poUnit) && lenMm && Number(pieceLenMm) > 0) {
+    return { same: false, how: 'piece_length', stockPerPo: Number(pieceLenMm) / lenMm, note: `1 ${poUnit} = ${round6(Number(pieceLenMm))} mm (QC report)` };
+  }
   if (weightPieceRule(poUnit, stockUnit)) {
     const per = weightStockPerPo(poUnit, stockUnit, kgPer10);
     if (!per) return { missing: 'weight' };
@@ -98,7 +107,7 @@ async function receiveItemStock(db, po, item, userId, qty) {
   // Bought in another unit? Convert here, so stock and the BOM both speak in
   // the item's unit while the PO and the supplier's bill stay in theirs.
   const invRow = await db.get('SELECT unit FROM inventory_items WHERE id=$1', [item.inventory_item_id]);
-  const conv = await resolveConversion(db, item.unit, invRow?.unit, item.inventory_item_id, item.qc_weight_10);
+  const conv = await resolveConversion(db, item.unit, invRow?.unit, item.inventory_item_id, item.qc_weight_10, item.qc_piece_length_mm);
   // Different units but no conversion: adding the PO figure as stock would be
   // badly wrong (61.5 kg becoming "61.5 ft"). Refuse rather than corrupt the
   // stock — QC refuses to save without it anyway.
@@ -548,7 +557,8 @@ router.get('/:id', authenticate, async (req, res) => {
       `SELECT poi.id, poi.description, poi.qty, poi.unit, poi.received, poi.received_at, poi.qc_at,
               poi.qc_status, poi.qc_weight_10, poi.qc_received_qty, poi.qc_rejected_qty, poi.qc_image_file, poi.qc_image_name,
               poi.qc_observations, poi.qc_rejection_reason, poi.repair_sent_at, poi.repair_reason,
-              ii.item_code, ii.name as item_name, ii.unit as item_unit,
+              poi.qc_report_file, poi.qc_piece_length_mm, poi.stock_qty_in, poi.conversion_note,
+              ii.item_code, ii.name as item_name, ii.unit as item_unit, ii.category as item_category,
               ii.drawing_file, ii.drawing_original_name
        FROM purchase_order_items poi
        LEFT JOIN inventory_items ii ON ii.id = poi.inventory_item_id
@@ -575,7 +585,7 @@ router.get('/:id', authenticate, async (req, res) => {
   if (!po) return res.status(404).json({ error: 'Not found' });
 
   const items = await db.all(
-    `SELECT poi.*, ii.item_code, ii.name as item_name, ii.unit as item_unit,
+    `SELECT poi.*, ii.item_code, ii.name as item_name, ii.unit as item_unit, ii.category as item_category,
             ii.drawing_file, ii.drawing_original_name
      FROM purchase_order_items poi
      LEFT JOIN inventory_items ii ON ii.id = poi.inventory_item_id
@@ -1596,6 +1606,58 @@ router.post('/:id/items/:itemId/receive', authenticate, authorize('owner', 'admi
   }
 );
 
+// Read the photo of a filled Raw Material QC Report for one received line
+// (owner, 1 Jan 2027): what it says, and what the QC form should fill in —
+// accepted quantity in the PO's unit (pieces × length for tube), the length of
+// each piece, observations — with everything that does not match the PO item
+// listed for QC to look at. Nothing is written; the photo is stored with the QC.
+router.post('/:id/items/:itemId/read-qc-report', authenticate, authorize('design', 'owner', 'admin'), parseQcReportOnly, async (req, res) => {
+  try {
+    const db = getDB();
+    const po = await db.get('SELECT id, po_number FROM purchase_orders WHERE id=$1', [req.params.id]);
+    if (!po) return res.status(404).json({ error: 'Not found' });
+    const line = await db.get('SELECT * FROM purchase_order_items WHERE id=$1 AND po_id=$2', [req.params.itemId, po.id]);
+    if (!line) return res.status(404).json({ error: 'Item not found' });
+    if (!req.file) return res.status(400).json({ error: 'Attach the photo of the QC report' });
+    const inv = line.inventory_item_id ? await db.get('SELECT id, item_code, name, unit, category FROM inventory_items WHERE id=$1', [line.inventory_item_id]) : null;
+    // QC (design) never sees the bill — the count stays her own; the check is against the PO.
+    if (req.user.role === 'design') line.billed_qty = null;
+    const read = await readQcReport({ buffer: req.file.buffer, mimetype: req.file.mimetype, ctx: {
+      po_number: po.po_number, line_id: line.id, description: line.description, item_code: inv?.item_code, item_name: inv?.name,
+      qty: line.qty, unit: line.unit, billed_qty: line.billed_qty } });
+    const proposal = proposeFromReport(read, { line: { ...line, po_number: po.po_number }, inv, stockUnit: inv?.unit });
+    res.json({ read, proposal });
+  } catch (err) {
+    console.error('[po/read-qc-report] error:', err);
+    res.json({ read: { readable: false }, proposal: { flags: ['The report could not be read just now — fill the QC in by hand.'], info: [] } });
+  }
+});
+
+// The blank Raw Material QC Report to print (owner, 1 Jan 2027): every line of
+// this PO that is received and waiting for QC — or the lines asked for — on as
+// few pages as fit, each block with its QC REF so the photo finds its line.
+router.get('/:id/qc-report-sheet', authenticate, authorize('design', 'owner', 'admin', 'accounts'), async (req, res) => {
+  try {
+    const db = getDB();
+    const po = await db.get('SELECT po.id, po.po_number, s.name AS supplier_name FROM purchase_orders po LEFT JOIN suppliers s ON s.id=po.supplier_id WHERE po.id=$1', [req.params.id]);
+    if (!po) return res.status(404).json({ error: 'Not found' });
+    const ids = String(req.query.lines || '').split(',').map(Number).filter(n => n > 0);
+    const rows = await db.all(
+      `SELECT poi.*, ii.item_code, ii.name AS inv_name, ii.unit AS inv_unit, ii.category AS inv_category
+         FROM purchase_order_items poi LEFT JOIN inventory_items ii ON ii.id=poi.inventory_item_id
+        WHERE poi.po_id=$1 AND ${ids.length ? 'poi.id = ANY($2)' : 'poi.received=TRUE AND poi.qc_status IS NULL'}
+        ORDER BY poi.id`, ids.length ? [po.id, ids] : [po.id]);
+    if (!rows.length) return res.status(400).json({ error: 'No item of this PO is waiting for QC — nothing to print.' });
+    // QC (design) sees no supplier and no bill on her PO screen — nor on the form.
+    const design = req.user.role === 'design';
+    const lines = rows.map(r => ({ line: design ? { ...r, billed_qty: null } : r, inv: r.item_code ? { item_code: r.item_code, name: r.inv_name, unit: r.inv_unit, category: r.inv_category } : null }));
+    res.type('html').send(printQcReportSheet({ po, supplier: design ? '' : po.supplier_name, lines }));
+  } catch (err) {
+    console.error('[po/qc-report-sheet] error:', err);
+    res.status(500).json({ error: 'Could not make the QC report form' });
+  }
+});
+
 // Per-item QC with three outcomes:
 //   approved — everything accepted (material image + weight of 10 mandatory);
 //   rejected — everything rejected (reason + ≥1 rejection photo mandatory);
@@ -1628,13 +1690,27 @@ router.post('/:id/items/:itemId/qc', authenticate, authorize('design', 'owner', 
     }
     const materialImage = req.files?.image?.[0] || null;
     const rejPhotos = req.files?.rejection_photos || [];
+    // The filled Raw Material QC Report, photographed (owner, 1 Jan 2027).
+    const qcReport = req.files?.qc_report?.[0] || null;
+    const pieceLenMm = Number(req.body.piece_length_mm) > 0 ? Number(req.body.piece_length_mm) : null;
+    let qcReportRead = null;
+    if (qcReport && req.body.qc_report_read && String(req.body.qc_report_read).length < 100000) {
+      try { qcReportRead = JSON.parse(req.body.qc_report_read); } catch { qcReportRead = null; }
+    }
     const acceptedQty = result === 'rejected' ? 0 : Number(received_qty);
     const rejectedQty = result === 'approved' ? 0
       : result === 'partial' ? Number(rejected_qty)
       : (Number(rejected_qty) > 0 ? Number(rejected_qty) : Number(item.qty));
 
-    const stockUnit = item.inventory_item_id
-      ? (await db.get('SELECT unit FROM inventory_items WHERE id=$1', [item.inventory_item_id]))?.unit : null;
+    const invRow = item.inventory_item_id
+      ? await db.get('SELECT unit, category FROM inventory_items WHERE id=$1', [item.inventory_item_id]) : null;
+    const stockUnit = invRow?.unit || null;
+    // Tube is counted from the QC report (pieces × length), so a tube line is
+    // not approved without its photo (owner, 1 Jan 2027 — P PHE 57's 300 pieces
+    // went in as 300 ft).
+    if (result !== 'rejected' && /tube/i.test(invRow?.category || '') && !qcReport) {
+      return res.status(400).json({ error: 'Add the photo of the filled QC report first — every tube line needs it. Print the blank form from "Print QC report form" on this PO.' });
+    }
     // Bought in another unit: it converts by itself (owner, 23 Dec 2026) —
     // the box is always the weight of 10 pcs; only an item with no conversion
     // saved for this unit is held until owner / accounts set one.
@@ -1643,7 +1719,7 @@ router.post('/:id/items/:itemId/qc', authenticate, authorize('design', 'owner', 
       if (!weight_10 || Number(weight_10) <= 0) return res.status(400).json({ error: 'Weight of 10 pcs is required to approve material' });
       if (!(acceptedQty > 0)) return res.status(400).json({ error: 'Enter the accepted quantity' });
       if (item.inventory_item_id && !po.no_stock) {
-        const conv = await resolveConversion(db, item.unit, stockUnit, item.inventory_item_id, Number(weight_10));
+        const conv = await resolveConversion(db, item.unit, stockUnit, item.inventory_item_id, Number(weight_10), pieceLenMm);
         if (conv.missing === 'saved') {
           return res.status(400).json({ error: `"${item.description}" is bought in ${item.unit} but stocked in ${stockUnit}, and no conversion is saved for it yet. Owner or accounts: set 1 ${item.unit} = ? ${stockUnit} on this line first.` });
         }
@@ -1722,11 +1798,13 @@ router.post('/:id/items/:itemId/qc', authenticate, authorize('design', 'owner', 
     await db.withTransaction(async (client) => {
       await client.query(
         `UPDATE purchase_order_items SET qc_status=$1, qc_weight_10=$2, qc_received_qty=$3, qc_rejected_qty=$4,
-           qc_image_file=$5, qc_image_name=$6, qc_observations=$7, qc_rejection_reason=$8, qc_by=$9, qc_at=NOW() WHERE id=$10`,
+           qc_image_file=$5, qc_image_name=$6, qc_observations=$7, qc_rejection_reason=$8, qc_by=$9, qc_at=NOW(),
+           qc_report_file=$11, qc_report_original_name=$12, qc_report_read=$13::jsonb, qc_piece_length_mm=$14 WHERE id=$10`,
         [result, result !== 'rejected' ? Number(weight_10) : null, acceptedQty > 0 ? acceptedQty : null,
          rejectedQty > 0 ? rejectedQty : null,
          materialImage?.storagePath || null, materialImage?.originalname || null,
-         observations || null, result !== 'approved' ? rejection_reason.trim() : null, req.user.id, item.id]
+         observations || null, result !== 'approved' ? rejection_reason.trim() : null, req.user.id, item.id,
+         qcReport?.storagePath || null, qcReport?.originalname || null, qcReportRead ? JSON.stringify(qcReportRead) : null, pieceLenMm]
       );
       for (const p of rejPhotos) {
         await client.query(
@@ -1870,7 +1948,8 @@ async function sendQcBack(db, po, itemId, user, why = null) {
     dropped = (await tx.run("DELETE FROM purchase_debit_notes WHERE po_item_id=$1 AND status='pending'", [item.id])).rowCount || 0;
     await tx.run(
       `UPDATE purchase_order_items SET qc_status=NULL, qc_weight_10=NULL, qc_received_qty=NULL, qc_rejected_qty=NULL, stock_qty_in=NULL, conversion_note=NULL,
-         qc_image_file=NULL, qc_image_name=NULL, qc_observations=NULL, qc_rejection_reason=NULL, qc_by=NULL, qc_at=NULL
+         qc_image_file=NULL, qc_image_name=NULL, qc_observations=NULL, qc_rejection_reason=NULL, qc_by=NULL, qc_at=NULL,
+         qc_report_file=NULL, qc_report_original_name=NULL, qc_report_read=NULL, qc_piece_length_mm=NULL
        WHERE id=$1`, [item.id]);
     // A PO that had closed (received / material rejected) waits for QC again.
     await settlePoStatus(tx, po.id);
@@ -2299,5 +2378,6 @@ router.payableParts = payableParts;
 router.adjustmentFrom = adjustmentFrom;
 router.PO_ADJ_SQL = PO_ADJ_SQL;
 router.PO_PAID_SQL = PO_PAID_SQL;
+router.resolveConversion = resolveConversion;
 
 module.exports = router;

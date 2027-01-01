@@ -6,7 +6,7 @@ import Modal from '../../components/ui/Modal';
 import ImportModal from '../../components/ui/ImportModal';
 import CategorySelect from '../../components/CategorySelect';
 import InventoryItemModal from '../../components/InventoryItemModal';
-import { downloadExcel, isTerminalPinCategory, terminalGroupLabel } from '../../lib/utils';
+import { downloadExcel, isTerminalPinCategory, terminalGroupLabel, fmtDate } from '../../lib/utils';
 import { Plus, Search, AlertTriangle, Download, Upload, X } from 'lucide-react';
 
 export default function InventoryList() {
@@ -33,6 +33,12 @@ export default function InventoryList() {
 
   const load = () => api.get('/inventory?include_pending=1').then(r => { setItems(r.data); setFiltered(r.data); }).finally(() => setLoading(false));
   useEffect(() => { load(); }, []);
+  // Tubes below zero (owner, 1 Jan 2027): a receipt entered wrong, or the
+  // wrong tube taken at Stage 5 — listed until the stock is back to 0 or more.
+  const [belowZero, setBelowZero] = useState([]);
+  useEffect(() => {
+    if (['owner', 'admin', 'design'].includes(user.role)) api.get('/inventory/below-zero').then(r => setBelowZero(r.data || [])).catch(() => {});
+  }, [user.role]);
   useEffect(() => {
     let r = items;
     if (search) r = r.filter(i => i.item_code.toLowerCase().includes(search.toLowerCase()) || i.name.toLowerCase().includes(search.toLowerCase()) || i.category?.toLowerCase().includes(search.toLowerCase()));
@@ -62,6 +68,25 @@ export default function InventoryList() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
+      {belowZero.length > 0 && (
+        <div className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
+          <p className="text-sm font-semibold text-red-800 flex items-center gap-1.5"><AlertTriangle size={15} /> {belowZero.length} tube{belowZero.length === 1 ? ' is' : 's are'} below zero</p>
+          <p className="text-xs text-red-700 mb-2">More was taken than came in. Check what came in (pieces entered as feet? a receipt entered as a minus?) and which tube was really cut.</p>
+          <div className="space-y-1.5">
+            {belowZero.map(t => (
+              <button key={t.id} type="button" onClick={() => navigate(`/inventory/${t.id}`)}
+                className="block w-full text-left text-xs bg-white border border-red-100 rounded px-2.5 py-1.5 hover:border-red-300">
+                <b className="font-mono">{t.item_code}</b> {t.name} — <b className="text-red-700">{Math.round(t.current_stock * 100) / 100} {t.unit}</b>
+                {t.went_under && (
+                  <span className="block text-gray-500 mt-0.5">
+                    Below zero since {fmtDate(t.went_under.created_at)}: {t.went_under.notes || `${String(t.went_under.transaction_type || '').replace(/_/g, ' ')} of ${t.went_under.quantity}`}{t.went_under.by_name ? ` (${t.went_under.by_name})` : ''}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Inventory</h1>
