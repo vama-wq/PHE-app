@@ -131,7 +131,7 @@ export default function RemarksCopy({ runId, editable, dirty, onApplied }) {
                         </td>
                         <td className="py-1.5 pr-2 whitespace-nowrap font-medium text-gray-800">{d.day}</td>
                         <td className="py-1.5 pr-2 whitespace-nowrap text-gray-500">{d.status_printed}{d.in_time ? ` · in ${d.in_time}` : ''}{d.out_time ? ` · out ${d.out_time}` : ''}</td>
-                        <td className="py-1.5 pr-2 text-gray-700">“{d.remark}”{d.meaning && <span className="text-gray-500"> — {d.meaning}</span>}{d.whole_day && <span className="ml-1 text-[10px] bg-indigo-100 text-indigo-800 rounded px-1">for everyone that day</span>}</td>
+                        <td className="py-1.5 pr-2 text-gray-700">“{d.remark}”{d.meaning && <span className="text-gray-500"> — {d.meaning}</span>}{d.whole_day && <span className="ml-1 text-[10px] bg-indigo-100 text-indigo-800 rounded px-1">for everyone that day</span>}{d.from_sheet && <span className="ml-1 text-[10px] bg-sky-100 text-sky-800 rounded px-1">hand-made sheet</span>}{d.flag && <div className="text-[11px] text-amber-700 mt-0.5">{d.flag}</div>}</td>
                         <td className="py-1.5 pr-3 whitespace-nowrap text-right">
                           <span className="font-semibold text-indigo-800">{d.decision_text}</span>
                           <span className="text-gray-400 ml-1.5 tabular-nums">P {sign(d.present_change)}{d.absent_change ? ` · A ${sign(d.absent_change)}` : ''}</span>

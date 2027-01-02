@@ -53,6 +53,33 @@ const TOOL = {
           required: ['date', 'code', 'name', 'in_time', 'out_time', 'status_printed', 'remark', 'meaning', 'whole_day_remark', 'decision', 'note'],
         },
       },
+      manual_sheets: {
+        type: 'array',
+        description: 'Hand-made attendance tables for a worker the machine does not record yet (e.g. a new joiner: "TWINKAL PATEL — DECEMBER REPORT — DATE / COME IN / COME OUT"). One entry per worker, every row of the table.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            name: { type: 'string', description: 'the worker named on the sheet, as written' },
+            rows: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  date: { type: 'string', description: 'YYYY-MM-DD (the sheet usually gives only the day; the month is the report month)' },
+                  in_time: { ...str, description: 'come-in time as written, 24-hour HH:MM (10:30 → "10:30"; afternoon times written 3:00 / 6:30 → "15:00" / "18:30")' },
+                  out_time: { ...str, description: 'come-out time, 24-hour HH:MM as above' },
+                  kind: { type: 'string', enum: ['worked', 'leave', 'absent', 'sunday', 'holiday', 'other'], description: 'worked = in/out times given; leave = e.g. "APPROVE LEAVE"; sunday / holiday = written so; other = anything else (say it in text)' },
+                  text: { type: 'string', description: 'the row as written, e.g. "10:30 – 3:00", "APPROVE LEAVE", "SUNDAY"' },
+                },
+                required: ['date', 'in_time', 'out_time', 'kind', 'text'],
+              },
+            },
+          },
+          required: ['name', 'rows'],
+        },
+      },
       no_out_punch_without_remark: {
         type: 'array',
         description: 'Rows printed "Absent (No OutPunch)" or "WeeklyOff (No OutPunch)" that have NO remark (the worker came, but nothing says why there is no out punch).',
@@ -65,7 +92,7 @@ const TOOL = {
       },
       notes: { type: 'string', description: 'anything else the owner should check' },
     },
-    required: ['readable', 'period_from', 'period_to', 'rows', 'no_out_punch_without_remark', 'notes'],
+    required: ['readable', 'period_from', 'period_to', 'rows', 'manual_sheets', 'no_out_punch_without_remark', 'notes'],
   },
 };
 
@@ -80,6 +107,8 @@ For every row with a remark, give what the day should count as:
 - A remark that says the worker really was absent / on leave → absent.
 - When the remark is unclear, choose no_change and say why in note. Never guess.
 Rows already counted the way the remark says (e.g. "Present" with remark "exhibition") are still listed, with the decision the remark gives.
+
+The file may also carry a hand-made attendance table for a worker the machine does not record yet — usually a new joiner whose punches are not set up (a page like "TWINKAL PATEL — DECEMBER REPORT" with DATE / COME IN / COME OUT). Give every row of it in manual_sheets, in 24-hour time (afternoon times are written 3:00, 6:30 — that is 15:00, 18:30). Do not put these rows in rows.
 
 Also list every row printed "Absent (No OutPunch)" or "WeeklyOff (No OutPunch)" that has NO remark.
 
@@ -107,6 +136,7 @@ async function readRemarks({ buffer, mimetype, month }) {
   if (!call) return { readable: false, notes: 'The remarks copy could not be read — upload it again as a PDF.' };
   const out = call.input || {};
   out.rows = Array.isArray(out.rows) ? out.rows : [];
+  out.manual_sheets = Array.isArray(out.manual_sheets) ? out.manual_sheets : [];
   out.no_out_punch_without_remark = Array.isArray(out.no_out_punch_without_remark) ? out.no_out_punch_without_remark : [];
   out.model = MODEL;
   return out;
@@ -120,6 +150,7 @@ async function readRemarks({ buffer, mimetype, month }) {
 // "WeeklyOff (No OutPunch)" (a Saturday with only an in punch) = neither.
 function machineCount(status, offDay) {
   const s = String(status || '');
+  if (/not on the machine/i.test(s)) return { p: 0, a: 0 };   // a hand-made sheet's day
   if (/Present/i.test(s)) return /½|half/i.test(s) ? { p: 0.5, a: 0 } : { p: 1, a: 0 };
   if (/Week(?:ly)?\s*Off|Holiday|Leave/i.test(s)) return { p: 0, a: 0 };
   if (/Absent/i.test(s)) return offDay ? { p: 0, a: 0 } : { p: 0, a: 1 };
@@ -141,8 +172,32 @@ const DECISION_TEXT = { full_day: 'full day', half_day: 'half day', absent: 'abs
 // holidays: paid holiday dates 'YYYY-MM-DD'; appliedKeys: Set of `${date}|${employee_id}` already applied
 function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = new Set() }) {
   const hol = new Set(holidays);
+  // A hand-made sheet for a worker the machine doesn't record yet (owner, 2 Jan
+  // 2027: "when new person came in but the punch in and punch out are not added
+  // yet"): each worked day is a day present, a leave day an absence (leave
+  // credit is the owner's call), Sundays and holidays nothing.
+  const KIND = { worked: 'full_day', leave: 'absent', absent: 'absent' };
+  const mins = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+  const sheetRows = [];
+  const sheetNames = [];
+  for (const sh of read.manual_sheets || []) {
+    sheetNames.push(sh.name);
+    for (const r of sh.rows || []) {
+      const decision = KIND[r.kind];
+      if (!decision) continue;
+      const out = mins(r.out_time), inn = mins(r.in_time);
+      const flag = r.kind === 'worked' && out != null && out < 16 * 60
+        ? `left at ${r.out_time}${inn != null ? ` (came ${r.in_time})` : ''} — counted as a full day; change it in the grid if it was a half day` : null;
+      sheetRows.push({ date: r.date, code: null, name: sh.name, in_time: r.in_time, out_time: r.out_time,
+        status_printed: 'not on the machine', remark: r.text || r.kind,
+        meaning: r.kind === 'worked' ? `hand-made sheet: in ${r.in_time || '?'} · out ${r.out_time || '?'}`
+          : r.kind === 'leave' ? 'hand-made sheet: approved leave — set Leave credit used if it is paid' : 'hand-made sheet: absent',
+        whole_day_remark: false, decision, note: null, flag, from_sheet: true });
+    }
+  }
+  const allRows = [...(read.rows || []), ...sheetRows];
   const byKey = new Map();
-  for (const r of read.rows || []) {
+  for (const r of allRows) {
     const k = matchKey(r.name);
     if (k && !byKey.has(k)) byKey.set(k, { display: r.name });
   }
@@ -154,14 +209,21 @@ function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = n
   const days = [];   // one per remarked row
   const info = [];   // rows that change nothing, for the owner to see
   const seen = new Set();
-  for (const r of read.rows || []) {
+  for (const r of allRows) {
     const date = String(r.date || '').slice(0, 10);
     const empId = empOfKey.get(matchKey(r.name));
     const line = empId ? lineOf.get(empId) : null;
     const base = { date, day: dayLabel(date), name_printed: r.name, code: r.code || null, status_printed: r.status_printed,
       in_time: r.in_time || null, out_time: r.out_time || null, remark: r.remark, meaning: r.meaning,
-      decision: r.decision, decision_text: DECISION_TEXT[r.decision] || r.decision, whole_day: !!r.whole_day_remark };
+      decision: r.decision, decision_text: DECISION_TEXT[r.decision] || r.decision, whole_day: !!r.whole_day_remark,
+      from_sheet: !!r.from_sheet, flag: r.flag || null };
     if (!line) {
+      if (r.from_sheet) {   // one line per hand-made sheet, not one per day
+        if (!info.some(i => i.from_sheet && i.name_printed === r.name)) {
+          info.push({ ...base, day: 'Sheet', why: `${r.name} has a hand-made attendance sheet but is not in this month's payroll — add them first, then upload again` });
+        }
+        continue;
+      }
       info.push({ ...base, why: `${r.name}${r.code ? ` (code ${r.code})` : ''} is not in this month's payroll${r.note ? ` — ${r.note}` : ''}` });
       continue;
     }
@@ -211,6 +273,11 @@ function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = n
     return { date: String(r.date || '').slice(0, 10), day: dayLabel(String(r.date || '').slice(0, 10)), name_printed: r.name,
       worker: l?.name || null, in_time: r.in_time || null, status_printed: r.status_printed };
   }).filter(u => u.worker);   // only workers in this payroll
+  // Hand-written times carry no late cut or overtime — say so once per sheet.
+  for (const n of sheetNames.filter(n => days.some(d => d.from_sheet && d.name_printed === n))) {
+    info.push({ date: '', day: 'Sheet', name_printed: n, worker: n, remark: 'hand-made attendance sheet',
+      why: 'days taken from the hand-made sheet; no late cut or overtime is worked out from written times' });
+  }
   return { workers: out, info, unexplained };
 }
 
