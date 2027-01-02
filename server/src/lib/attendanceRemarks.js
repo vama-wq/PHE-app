@@ -1,6 +1,6 @@
 const Anthropic = require('@anthropic-ai/sdk');
 const { MODEL } = require('./invoiceReader');
-const { matchEmployees, matchKey } = require('./esslParser');
+const { matchEmployees, matchKey, fullDayOf } = require('./esslParser');
 
 // ══ Attendance remarks copy (owner, 2 Jan 2027) ══════════════════════════════
 // "after the original is added, add another upload with the remarks so that
@@ -166,6 +166,11 @@ const dayLabel = (iso) => {
   const d = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 };
+const hoursText = (m) => {
+  const h = Math.floor(m / 60), r = m % 60;
+  const frac = { 15: '¼', 30: '½', 45: '¾' }[r];
+  return frac ? `${h || ''}${frac} h` : r ? `${h} h ${r} min` : `${h} h`;
+};
 const DECISION_TEXT = { full_day: 'full day', half_day: 'half day', absent: 'absent', no_change: 'no change' };
 
 // lines: the run's lines [{ id, employee_id, name, worker_group, present_days, absent_days }]
@@ -227,6 +232,19 @@ function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = n
       info.push({ ...base, why: `${r.name}${r.code ? ` (code ${r.code})` : ''} is not in this month's payroll${r.note ? ` — ${r.note}` : ''}` });
       continue;
     }
+    // A worker with her own full day (Twinkal 10:30–18:30, December 2026):
+    // the time a hand-made sheet shows her missing inside it is cut by the hour
+    // (day pay ÷ 8) — the day itself still counts as present.
+    const fd = r.from_sheet && r.decision === 'full_day' ? fullDayOf(line) : null;
+    if (fd) {
+      const inn = mins(r.in_time), out = mins(r.out_time);
+      const early = (inn != null ? Math.max(0, inn - fd.s) : 0) + (out != null ? Math.max(0, fd.e - out) : 0);
+      base.flag = null;
+      if (early > 0) {
+        base.early_minutes = early;
+        base.decision_text = `full day − ${hoursText(early)} cut (${line.full_day_start}–${line.full_day_end})`;
+      }
+    }
     const key = `${date}|${line.employee_id}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -255,13 +273,15 @@ function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = n
     const l = lineOf.get(d.employee_id);
     if (!workers.has(d.employee_id)) {
       workers.set(d.employee_id, { line_id: l.id, employee_id: l.employee_id, name: l.name, worker_group: l.worker_group,
-        present_now: Number(l.present_days) || 0, absent_now: Number(l.absent_days) || 0, days: [] });
+        present_now: Number(l.present_days) || 0, absent_now: Number(l.absent_days) || 0,
+        early_now: Number(l.early_leave_minutes) || 0, days: [] });
     }
     workers.get(d.employee_id).days.push(d);
   }
   const out = [...workers.values()].map(w => {
     const p = w.days.reduce((a, d) => a + d.present_change, 0), a = w.days.reduce((x, d) => x + d.absent_change, 0);
-    return { ...w, present_new: Math.max(0, w.present_now + p), absent_new: Math.max(0, w.absent_now + a) };
+    const e = w.days.reduce((x, d) => x + (Number(d.early_minutes) || 0), 0);
+    return { ...w, present_new: Math.max(0, w.present_now + p), absent_new: Math.max(0, w.absent_now + a), early_new: w.early_now + e };
   }).sort((x, y) => x.name.localeCompare(y.name));
 
   const unexplained = (read.no_out_punch_without_remark || []).map(r => {
@@ -275,8 +295,12 @@ function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = n
   }).filter(u => u.worker);   // only workers in this payroll
   // Hand-written times carry no late cut or overtime — say so once per sheet.
   for (const n of sheetNames.filter(n => days.some(d => d.from_sheet && d.name_printed === n))) {
+    const d0 = days.find(d => d.from_sheet && d.name_printed === n);
+    const l = d0 ? lineOf.get(d0.employee_id) : null;
     info.push({ date: '', day: 'Sheet', name_printed: n, worker: n, remark: 'hand-made attendance sheet',
-      why: 'days taken from the hand-made sheet; no late cut or overtime is worked out from written times' });
+      why: l && fullDayOf(l)
+        ? `days taken from the hand-made sheet; time missed inside her full day ${l.full_day_start}–${l.full_day_end} is cut by the hour (day pay ÷ 8); no overtime or extra leave from written times`
+        : 'days taken from the hand-made sheet; no late cut or overtime is worked out from written times' });
   }
   return { workers: out, info, unexplained };
 }

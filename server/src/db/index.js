@@ -3043,6 +3043,18 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Payroll remarks copy: migration failed (everything else is migrated):', e.message);
       }
 
+      // A worker's own full day (e.g. Twinkal 10:30–18:30, owner 2 Jan 2027):
+      // her extra leave counts days with 30 min extra on top of it, and a
+      // hand-made sheet's missed time inside it is cut by the hour.
+      try {
+        await pool.query(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS full_day_start TEXT`);
+        await pool.query(`ALTER TABLE employees ADD COLUMN IF NOT EXISTS full_day_end TEXT`);
+        await pool.query(`ALTER TABLE payroll_lines ADD COLUMN IF NOT EXISTS early_leave_minutes NUMERIC NOT NULL DEFAULT 0`);
+        await pool.query(`ALTER TABLE payroll_lines ADD COLUMN IF NOT EXISTS early_leave_deduction NUMERIC NOT NULL DEFAULT 0`);
+      } catch (e) {
+        console.error('Worker full day: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {

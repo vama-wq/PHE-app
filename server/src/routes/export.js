@@ -701,6 +701,8 @@ router.get('/payroll/:month', authenticate, authorize('owner'), async (req, res)
     'OT Amount':        Number(l.ot_amount),
     'Absent Deduction': Number(l.absent_deduction),
     'Late Deduction':   Number(l.late_deduction || 0),
+    'Early Leave (min)': Number(l.early_leave_minutes || 0),
+    'Early Leave Cut':  Number(l.early_leave_deduction || 0),
     'Petrol':           Number(l.petrol),
     'Advance':          Number(l.advance_deduction),
     'Total Salary':     Number(l.total_payable),

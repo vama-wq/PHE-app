@@ -187,7 +187,7 @@ async function parseEssl(buffer, { holidayDates = [] } = {}) {
       // know the holiday), but it is never an absent day (owner, 2 Oct 2026).
       if ((day.date.getUTCDay() === 0 || holidaySet.has(dayIso)) && row.status !== 'Present' && row.status !== 'Half Day') continue;
       if (!workers.has(key)) {
-        workers.set(key, { display, present: 0, absent: 0, absentDates: [], noOutPunch: 0, inMinsList: [], outMinsList: [], lateStayDates: [], days: 0 });
+        workers.set(key, { display, present: 0, absent: 0, absentDates: [], noOutPunch: 0, inMinsList: [], outMinsList: [], lateStayDates: [], dayTimes: [], days: 0 });
       }
       const w = workers.get(key);
       w.days += 1;
@@ -200,6 +200,7 @@ async function parseEssl(buffer, { holidayDates = [] } = {}) {
         // paid as half, so it never takes a late cut too (owner, 2 Oct 2026).
         if (inMin && row.status === 'Present') w.inMinsList.push(inMin);
         if (outMin != null && outMin >= LATE_STAY_MIN) w.lateStayDates.push(dayIso);
+        w.dayTimes.push({ date: dayIso, inMin: inMin ?? null, outMin: outMin ?? null, status: row.status });
       } else if (/^Absent/.test(row.status)) {
         w.absent += 1;
         w.absentDates.push(dayIso);
@@ -253,4 +254,20 @@ function matchEmployees(workers, employees) {
   return { matched, unmatched };
 }
 
-module.exports = { parseEssl, matchEmployees, normName, matchKey, esslOtHours, lateInfo };
+// A worker with her own full day (employees.full_day_start/end, e.g. Twinkal
+// 10:30–18:30 — owner, 2 Jan 2027): a day counts toward the extra leave when
+// she works the whole full day AND 30 min extra on top — in by 10:00, out at
+// 19:00, or 15 + 15. A day she leaves early never counts.
+const FULL_DAY_EXTRA_MIN = 30;
+const hhmm = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '').trim()); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+function fullDayOf(emp) {
+  const s = hhmm(emp?.full_day_start), e = hhmm(emp?.full_day_end);
+  return s != null && e != null && e > s ? { s, e } : null;
+}
+function fullDayExtraDays(dayTimes, fd) {
+  return (dayTimes || []).filter(d => d.status === 'Present' && d.inMin != null && d.outMin != null
+    && d.inMin <= fd.s && d.outMin >= fd.e && (fd.s - d.inMin) + (d.outMin - fd.e) >= FULL_DAY_EXTRA_MIN).length;
+}
+
+module.exports = { parseEssl, matchEmployees, normName, matchKey, esslOtHours, lateInfo,
+  SICK_STAY_DAYS, fullDayOf, fullDayExtraDays, hhmm };

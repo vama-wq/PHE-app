@@ -376,6 +376,7 @@ function EmployeeModal({ employee, onClose, onDone }) {
   const [f, setF] = useState(employee ? { ...employee } : {
     name: '', worker_group: 'labour', daily_rate: '', monthly_salary: '', petrol_monthly: '',
     bank_ac_no: '', ifsc_code: '', ac_holder_name: '', joined_on: '', notes: '', active: true,
+    full_day_start: '', full_day_end: '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -387,6 +388,7 @@ function EmployeeModal({ employee, onClose, onDone }) {
     if (!f.name?.trim()) return setError('Name is required');
     if (isLabour && !(Number(f.daily_rate) > 0)) return setError('Rate per day is required');
     if (!isLabour && !(Number(f.monthly_salary) > 0)) return setError('Monthly salary is required');
+    if (!!f.full_day_start !== !!f.full_day_end) return setError('Full day: give both times, or leave both empty');
     setSaving(true);
     setError('');
     try {
@@ -449,6 +451,17 @@ function EmployeeModal({ employee, onClose, onDone }) {
             <label className="label">Joined On</label>
             <input className="input" type="date" value={f.joined_on ? String(f.joined_on).slice(0, 10) : ''} onChange={set('joined_on')} />
           </div>
+          {f.worker_group === 'fixed_admin' && (
+            <div className="col-span-2">
+              <label className="label">Her own full day (leave empty for the usual 6:30 rule)</label>
+              <div className="flex items-center gap-2">
+                <input className="input w-32" type="time" value={f.full_day_start || ''} onChange={set('full_day_start')} />
+                <span className="text-sm text-gray-500">to</span>
+                <input className="input w-32" type="time" value={f.full_day_end || ''} onChange={set('full_day_end')} />
+              </div>
+              <p className="text-xs text-gray-500 mt-1">When set, the extra paid leave (Sick +) counts days she works 30 min extra on top of this full day (in by 30 min early or out 30 min late); 16 or more days = 1 extra leave. On a hand-made sheet, time missed inside it is cut by the hour.</p>
+            </div>
+          )}
           <div className="col-span-2">
             <label className="label">Notes</label>
             <input className="input" value={f.notes || ''} onChange={set('notes')} />

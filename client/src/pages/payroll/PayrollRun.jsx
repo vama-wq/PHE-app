@@ -200,6 +200,9 @@ export default function PayrollRun() {
 
   const labour = lines.filter(l => l.worker_group === 'labour');
   const fixed = lines.filter(l => l.worker_group !== 'labour');
+  // Early-leave cut (hand-made sheet, worker's own full day) — column only when used
+  const hasEarly = fixed.some(l => Number(l.early_leave_minutes) > 0);
+  const hrs = (m) => { const h = Math.floor(m / 60), r = Math.round(m % 60); const f = { 15: '¼', 30: '½', 45: '¾' }[r]; return f ? `${h || ''}${f} h` : r ? `${h} h ${r} m` : `${h} h`; };
   const totalPayable = canWork ? lines.reduce((a, l) => a + Number(l.total_payable || 0), 0) : null;
 
   const numInput = (l, k, { step = 'any', width = 'w-16', disabled = false } = {}) => (
@@ -384,7 +387,7 @@ export default function PayrollRun() {
                 {canWork && <th className="table-header text-right">Salary</th>}
                 <th className="table-header text-right">Absent</th>
                 <th className="table-header text-right">OT (hrs)</th>
-                <th className="table-header text-right" title="Days the worker stayed past 6:30pm (admin sick-credit rule)">6:30 Stays</th>
+                <th className="table-header text-right" title="Admin: days the worker stayed till 6:30 pm or later. A worker with her own full day set (e.g. 10:30–6:30): days she worked 30 min extra on top of it. 16 or more = Sick + 1">6:30 Stays</th>
                 <th className="table-header text-right" title="Days punched in after the grace time (auto from ESSL)">Late Days</th>
                 {canWork && (
                   <>
@@ -393,6 +396,7 @@ export default function PayrollRun() {
                     <th className="table-header text-right" title="Admin only: 1 extra paid leave when they stayed till 6:30 pm or later on 16 or more days this month (never more than 1)">Sick +</th>
                     <th className="table-header text-right">Absent Ded.</th>
                     <th className="table-header text-right" title="Graduated late-arrival salary cut">Late Cut</th>
+                    {hasEarly && <th className="table-header text-right" title="Time missed inside the worker's own full day on a hand-made sheet, cut at day pay ÷ 8 per hour">Early Leave</th>}
                     <th className="table-header text-right">OT Amt</th>
                     <th className="table-header text-right">Petrol</th>
                     <th className="table-header text-right">Advance</th>
@@ -421,7 +425,8 @@ export default function PayrollRun() {
                   <td className="table-cell text-right">{numInput(l, 'ot_hours')}</td>
                   <td className="table-cell text-right">
                     {l.worker_group === 'fixed_admin'
-                      ? numInput(l, 'late_stay_days', { step: '1' })
+                      ? (<>{numInput(l, 'late_stay_days', { step: '1' })}
+                          {l.full_day_start && <span className="block text-[10px] text-gray-400" title="Her own full day: a day counts when she works 30 min extra on top of it">{l.full_day_start}–{l.full_day_end} +30m</span>}</>)
                       : <span className="text-sm text-gray-300">—</span>}
                   </td>
                   <td className="table-cell text-right text-sm" title={l.late_cut_minutes ? `${l.late_cut_minutes} min cut` : ''}>{Number(l.late_days) || 0}</td>
@@ -491,6 +496,11 @@ export default function PayrollRun() {
                       )}
                       <td className="table-cell text-right text-sm text-red-600">{inr(l.absent_deduction)}</td>
                       <td className="table-cell text-right text-sm text-red-600">{Number(l.late_deduction) ? `−${inr(l.late_deduction)}` : '—'}</td>
+                      {hasEarly && (
+                        <td className="table-cell text-right text-sm text-red-600">
+                          {Number(l.early_leave_minutes) > 0 ? (<>−{inr(l.early_leave_deduction)}<span className="block text-[10px] text-gray-400">{hrs(Number(l.early_leave_minutes))}</span></>) : '—'}
+                        </td>
+                      )}
                       <td className="table-cell text-right text-sm">{inr(l.ot_amount)}</td>
                       <td className="table-cell text-right">
                         {l.worker_group === 'fixed_production_nl'

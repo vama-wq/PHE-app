@@ -10,6 +10,7 @@ import { FileText, Upload, CheckCircle, AlertTriangle, MessageSquareText } from 
 // ones are applied with the reason written into the worker's Remarks box.
 const fmtN = (n) => Number(Number(n || 0).toFixed(2));
 const sign = (n) => (n > 0 ? `+${fmtN(n)}` : fmtN(n));
+const fmtH = (m) => { const h = Math.floor(m / 60), r = Math.round(m % 60); const f = { 15: '¼', 30: '½', 45: '¾' }[r]; return f ? `${h || ''}${f} h` : r ? `${h} h ${r} m` : `${h} h`; };
 
 export default function RemarksCopy({ runId, editable, dirty, onApplied }) {
   const [state, setState] = useState(null);        // { sheet, review }
@@ -59,7 +60,8 @@ export default function RemarksCopy({ runId, editable, dirty, onApplied }) {
   const totals = (w) => {
     const days = w.days.filter(d => !off[d.key]);
     return { p: Math.max(0, w.present_now + days.reduce((a, d) => a + d.present_change, 0)),
-             a: Math.max(0, w.absent_now + days.reduce((a, d) => a + d.absent_change, 0)) };
+             a: Math.max(0, w.absent_now + days.reduce((a, d) => a + d.absent_change, 0)),
+             e: (w.early_now || 0) + days.reduce((a, d) => a + (Number(d.early_minutes) || 0), 0) };
   };
 
   return (
@@ -119,6 +121,10 @@ export default function RemarksCopy({ runId, editable, dirty, onApplied }) {
                     Present {fmtN(w.present_now)} → <b className="text-gray-900">{fmtN(t.p)}</b>
                     <span className="mx-2 text-gray-300">|</span>
                     Absent {fmtN(w.absent_now)} → <b className="text-gray-900">{fmtN(t.a)}</b>
+                    {(t.e > 0 || w.early_now > 0) && (<>
+                      <span className="mx-2 text-gray-300">|</span>
+                      Early leave {fmtH(w.early_now || 0)} → <b className="text-red-700">{fmtH(t.e)}</b>
+                    </>)}
                   </span>
                 </div>
                 <table className="w-full text-xs">
