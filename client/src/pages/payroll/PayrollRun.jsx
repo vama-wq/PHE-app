@@ -50,7 +50,7 @@ export default function PayrollRun() {
   // the difference posts as a manual entry in the leave ledger (audited).
   const adjustCarried = async (l, carried) => {
     const input = window.prompt(
-      `Set carried leave balance for ${l.name} (currently ${carried}).\n\nThe difference is posted as a manual leave-ledger adjustment.`,
+      `Set the leave ${l.name} STARTED this month with (currently ${carried}).\n\nThis month's leave and Sick + are added on top. The difference is posted as a manual leave-ledger adjustment.`,
       String(carried));
     if (input === null) return;
     const target = parseFloat(input);
@@ -375,7 +375,7 @@ export default function PayrollRun() {
       {/* ── Fixed Salary (Admin + Production) ── */}
       {fixed.length > 0 && (
         <Section title="Fixed Salary — Admin & Production"
-          subtitle="Salary ÷ 30 per day, every month (all fixed groups) · OT = day pay ÷ 8 per hour · paid leave same pool (max 5 carried to next year, >7 together capped) · Admin: 1/month + 4+ days past 6:30pm in a week = +1 sick · Production: 2/month · Production (no leave): every absence deducts · Late cut: no-leave past 9:10 (30/45/60…), with-leave past 9:20 & admin past 10:20 (60/75/90…)">
+          subtitle="Salary ÷ 30 per day, every month (all fixed groups) · OT = day pay ÷ 8 per hour · paid leave same pool (max 5 carried to next year, >7 together capped) · Admin: 1/month + 1 extra (Sick +) for 16+ days past 6:30pm in the month · Production: 2/month · Production (no leave): every absence deducts · Late cut: no-leave past 9:10 (30/45/60…), with-leave past 9:20 & admin past 10:20 (60/75/90…)">
           <table className="w-full">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>
@@ -388,7 +388,7 @@ export default function PayrollRun() {
                 <th className="table-header text-right" title="Days punched in after the grace time (auto from ESSL)">Late Days</th>
                 {canWork && (
                   <>
-                    <th className="table-header text-right" title="Paid leaves the worker started the month with. This month's +1 (admin) / +2 (production) and 6:30 sick credits can be used this month too, so Credit Used can go up to all of them together. '→ N left' shows what carries into next month.">Leaves Avail.</th>
+                    <th className="table-header text-right" title="Paid leaves the worker can use this month: what they started the month with + this month's +1 (admin) / +2 (production) + Sick + (shown small underneath). Credit Used can go up to this. '→ N left' shows what carries into next month.">Leaves Avail.</th>
                     <th className="table-header text-right" title="Absences to charge against leave credit (no salary cut)">Credit Used</th>
                     <th className="table-header text-right" title="Admin only: 1 extra paid leave when they stayed till 6:30 pm or later on 16 or more days this month (never more than 1)">Sick +</th>
                     <th className="table-header text-right">Absent Ded.</th>
@@ -438,11 +438,12 @@ export default function PayrollRun() {
                         <>
                           <td className="table-cell text-right text-sm font-semibold">
                             {(() => {
-                              // The box shows the leave the worker STARTED the month
-                              // with (owner, 2 Oct 2026). This month's accrual and
-                              // 6:30 credits can be used this month too, so Credit
-                              // Used may go up to start + accrual + sick; the small
-                              // "→ N left" is what carries into next month.
+                              // The box shows the leave the worker can use THIS month
+                              // (owner, 2 Jan 2027: "they can use the leave from the
+                              // same month") = started with + this month's accrual +
+                              // Sick +, with that sum written under it; the small
+                              // "→ N left" is what carries into next month. (2 Oct
+                              // 2026 to 2 Jan 2027 it showed the starting balance.)
                               const carried = Number(leaveBal?.[l.employee_id] ?? 0);
                               const accrual = l.worker_group === 'fixed_admin' ? 1 : l.worker_group === 'fixed_production' ? 2 : 0;
                               const sickPlus = l.worker_group === 'fixed_admin' ? (Number(val(l, 'sick_credit_earned')) || 0) : 0;
@@ -452,17 +453,18 @@ export default function PayrollRun() {
                               const left = usable - used;
                               return (
                                 <span className="inline-flex items-center gap-1">
-                                  <span title={`Started the month with ${avail} · can use up to ${usable} this month (${avail} + ${accrual} monthly${sickPlus ? ` + ${sickPlus} sick (6:30)` : ''})${used ? ` · using ${used} → ${left} left for next month` : ''}`}
-                                    className={avail < 0 ? 'text-red-600' : ''}>
-                                    {avail}
+                                  <span title={`Can use ${usable} this month: started with ${avail} + ${accrual} this month${sickPlus ? ` + ${sickPlus} Sick +` : ''}${used ? ` · using ${used} → ${left} left for next month` : ''}`}
+                                    className={usable < 0 ? 'text-red-600' : ''}>
+                                    {usable}
                                     {used > 0 && (
                                       <span className={`font-normal text-[10px] ml-1 ${left < 0 ? 'text-red-600' : 'text-gray-400'}`}>→ {left} left</span>
                                     )}
+                                    <span className="block font-normal text-[10px] text-gray-400">{avail} + {accrual}{sickPlus ? ` + ${sickPlus}` : ''}</span>
                                   </span>
                                   {/* Leaves available is the owner's to set — accounts
                                       works the run but cannot move a leave balance. */}
                                   {isOwner && (
-                                    <button type="button" className="p-0.5 text-gray-300 hover:text-brand-600" title="Edit carried balance (posts a manual leave-ledger adjustment)"
+                                    <button type="button" className="p-0.5 text-gray-300 hover:text-brand-600" title="Edit the leave they started the month with (posts a manual leave-ledger adjustment)"
                                       onClick={() => adjustCarried(l, carried)}>
                                       <Pencil size={11} />
                                     </button>
