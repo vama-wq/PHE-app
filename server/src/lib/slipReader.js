@@ -44,6 +44,7 @@ const TOOL = {
           additionalProperties: false,
           properties: {
             code: { type: 'string', description: 'the item code printed in the Code column, exactly as printed (e.g. TP-SS-M4-03-WH-OT)' },
+            code_written: { ...str, description: 'when the store crossed out part of the printed code or name and wrote another by hand (e.g. "SS" struck and "BR" written on NUT-SS-M4-08): the code from OUR INVENTORY LIST of the item really issued (NUT-BR-M4-08); null when the code was not changed by hand' },
             rework_row: { type: 'boolean', description: 'true when the row is printed as a REWORK row (issued from the rework bin)' },
             printed_qty: { ...num, description: 'the quantity printed in the Qty column' },
             printed_unit: { ...str, description: 'the unit printed under the quantity (pcs, inch, kgs …)' },
@@ -55,7 +56,7 @@ const TOOL = {
             scrap_total: num,
             unclear: { ...str, description: 'what is unclear in this row (an overwritten digit, a figure that could be read two ways); null when clear' },
           },
-          required: ['code', 'rework_row', 'printed_qty', 'printed_unit', 'struck_out', 'issued_written', 'issued_total', 'plus_qty', 'scrap_written', 'scrap_total', 'unclear'],
+          required: ['code', 'code_written', 'rework_row', 'printed_qty', 'printed_unit', 'struck_out', 'issued_written', 'issued_total', 'plus_qty', 'scrap_written', 'scrap_total', 'unclear'],
         },
       },
       extras: {
@@ -92,6 +93,7 @@ The table columns are # / Code / Name / Gujarati / Hindi / Qty (printed, with it
 
 How to read it:
 - Read every printed row. Copy the printed code exactly.
+- The store sometimes crosses out part of a printed code or name and writes another material or size by hand, because it issued a different item (e.g. on NUT-SS-M4-08 "SS" struck and "BR" written = a brass nut was given; on WSH-BR-08 "BR" struck and "SS" written = an SS washer). Give the item really issued in code_written, taken from our inventory list below (NUT-BR-M4-08, WSH-SS-08). This is a clear change, not an unclear row — only say unclear when the handwriting itself cannot be read, or no item on the list matches (then code_written is null and unclear says what was written).
 - The Issued cell is handwritten. Give it exactly as written and add up its parts: "44+06" = 50, "11+11" = 22, "2+3+2" = 7, "6 pcs +4+3" = 13, "44 PCS" = 44. A figure written over another: read the final figure and say so in unclear. If any digit cannot be read for certain, issued_total is null — never guess.
 - A "+" means pieces issued again on top of the first issue. Give plus_qty: every part after the first added up ("44+06" → 6, "2+3+2" → 5, "11+11" → 11), 0 when there is no +.
 - The same code can be printed twice: a normal row and a REWORK row (from the rework bin). Give both rows.
@@ -243,6 +245,26 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
   (read.lines || []).forEach((l, i) => {
     if (l.struck_out) return;
     const inv = invByCode.get(normNo(l.code)) || null;
+    // The store changed the printed code by hand (owner, 2 Jan 2027: SS nut
+    // struck to BR, brass washer struck to SS): the written item is what was
+    // issued, and none of the printed one — a swap, suggested ready-ticked.
+    const hand = l.code_written && normNo(l.code_written) !== normNo(l.code) ? invByCode.get(normNo(l.code_written)) || null : null;
+    if (l.code_written && normNo(l.code_written) !== normNo(l.code) && !hand) {
+      add(inv ? inv.id : `p:${i}`, inv, { source: 'printed', code_read: l.code, text: l.issued_written || '',
+        total: l.issued_total, printed: Number(l.printed_qty) || 0, rework: !!l.rework_row,
+        unclear: `the code was changed by hand to "${l.code_written}", which is not in inventory — swap it by hand${l.unclear ? `; ${l.unclear}` : ''}`,
+        scrap: l.scrap_total, unit: l.printed_unit, plus: reworkOf(l) });
+      return;
+    }
+    if (hand) {
+      if (inv) add(inv.id, inv, { source: 'printed', code_read: l.code, text: `changed by hand to ${hand.item_code}`,
+        total: 0, printed: Number(l.printed_qty) || 0, rework: !!l.rework_row, unclear: null,
+        scrap: null, unit: l.printed_unit, plus: 0, swap: `Store changed ${l.code} to ${hand.item_code} by hand on the sheet — give this back.` });
+      add(hand.id, hand, { source: 'printed', code_read: hand.item_code, text: `${l.issued_written || 'blank'} (code changed by hand from ${l.code})`,
+        total: l.issued_total, printed: Number(l.printed_qty) || 0, rework: !!l.rework_row, unclear: l.unclear,
+        scrap: l.scrap_total, unit: l.printed_unit, plus: reworkOf(l), swap: `Store changed ${l.code} to ${hand.item_code} by hand on the sheet — take this instead.` });
+      return;
+    }
     add(inv ? inv.id : `p:${i}`, inv, { source: 'printed', code_read: l.code, text: l.issued_written || '',
       total: l.issued_total, printed: Number(l.printed_qty) || 0, rework: !!l.rework_row, unclear: l.unclear,
       scrap: l.scrap_total, unit: l.printed_unit, plus: reworkOf(l) });
@@ -282,6 +304,7 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
     const unread = totals.some(t => t == null || !Number.isFinite(Number(t)));
     const sheet = unread ? null : totals.reduce((a, b) => a + Number(b), 0);
     base.sheet_total = sheet;
+    for (const r of g.rows) if (r.swap) flags.push(r.swap);
     for (const r of g.rows) if (r.unclear) flags.push(`Unclear on the sheet: ${r.unclear}`);
     if (unread && !g.rows.every(r => r.source === 'printed' && !String(r.text || '').trim())) {
       flags.push('Could not read the issued figure for certain — type it if it needs a change.');
@@ -326,7 +349,8 @@ function proposeFromSlip({ read, card, scope, figures, inventory }) {
         const scrapOnSheet = g.rows.reduce((a, r) => a + (Number(r.scrap) || 0), 0);
         if (diff > 0 && scrapOnSheet > 0) flags.push(`${scrapOnSheet} written as scrap — choose Scrap if that is what it was.`);
         // a take the sheet's own "+" explains is not a surprise
-        const explained = diff > 0 && plus > 0 && Math.abs(diff - plus) < 1e-6;
+        const explained = (diff > 0 && plus > 0 && Math.abs(diff - plus) < 1e-6)
+          || g.rows.some(r => r.swap);   // a hand-changed code explains the whole swap
         const big = !explained && Math.abs(diff) >= 3 && Math.abs(diff) > 0.5 * Math.max(sheet, base.app_has);
         if (big) flags.push('Big difference — check the sheet before approving.');
         if (diff < 0 && Math.abs(diff) > net + 1e-6 && scope.kind === 'family') flags.push('More than this card took — the give-back is for the whole sheet.');
