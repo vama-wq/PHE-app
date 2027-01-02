@@ -385,7 +385,7 @@ export default function PayrollRun() {
                   <>
                     <th className="table-header text-right" title="Paid leaves the worker started the month with. This month's +1 (admin) / +2 (production) and 6:30 sick credits can be used this month too, so Credit Used can go up to all of them together. '→ N left' shows what carries into next month.">Leaves Avail.</th>
                     <th className="table-header text-right" title="Absences to charge against leave credit (no salary cut)">Credit Used</th>
-                    <th className="table-header text-right" title="Sick credits earned this month (admin 6:30 rule)">Sick +</th>
+                    <th className="table-header text-right" title="Admin only: 1 extra paid leave when they stayed till 6:30 pm or later on 16 or more days this month (never more than 1)">Sick +</th>
                     <th className="table-header text-right">Absent Ded.</th>
                     <th className="table-header text-right" title="Graduated late-arrival salary cut">Late Cut</th>
                     <th className="table-header text-right">OT Amt</th>

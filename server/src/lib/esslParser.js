@@ -22,6 +22,7 @@ const pdfParse = require('pdf-parse');
 
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const LATE_STAY_MIN = 18 * 60 + 30;     // 18:30 — admin 6:30 sick-credit threshold
+const SICK_STAY_DAYS = 16;              // days out at/after 18:30 in a month for the one extra leave
 
 // OT is clock-out based and earned only by per-day labour (OT from 5:30 PM) and
 // Production-no-leave (OT from 7:00 PM). Admin and Production-with-leave earn no
@@ -208,20 +209,15 @@ async function parseEssl(buffer, { holidayDates = [] } = {}) {
     }
   }
 
-  // Weekly 6:30 rule: a Mon–Sun week with 4+ late stays earns +1 sick credit.
+  // 6:30 rule (owner, 2 Jan 2027: "if they have stayed 16 and above days 6:30
+  // and more than they earn 1 extra leave"): out at or after 18:30 on 16+ days
+  // in the month earns ONE extra paid leave — never more than 1 a month.
+  // (Before: +1 for every Mon–Sun week with 4+ such days.)
   // otHours here is a labour-basis default; esslToAttendance recomputes it per
   // worker_group (labour 5:30, production-no-leave 7:30, others 0).
   for (const w of workers.values()) {
-    const weeks = new Map();
-    for (const d of w.lateStayDates) {
-      const dt = new Date(d + 'T00:00:00Z');
-      const monday = new Date(dt);
-      monday.setUTCDate(dt.getUTCDate() - ((dt.getUTCDay() + 6) % 7));
-      const wk = monday.toISOString().slice(0, 10);
-      weeks.set(wk, (weeks.get(wk) || 0) + 1);
-    }
     w.lateStays = w.lateStayDates.length;
-    w.sickCreditWeeks = [...weeks.values()].filter(n => n >= 4).length;
+    w.sickCredit = w.lateStays >= SICK_STAY_DAYS ? 1 : 0;
     w.otHours = esslOtHours('labour', w.outMinsList);
     w.nameShift = w.display; // back-compat with callers/logs
   }

@@ -13,7 +13,7 @@ const { parseEssl, matchEmployees, esslOtHours, lateInfo } = require('../lib/ess
 //  • OT for everyone   = ot_hours × (day pay ÷ 8)
 //  • Fixed groups accrue +1 paid leave per month (carryforward; max 5 carried
 //    into a new year; >7 leaves together flagged & excess unpaid)
-//  • Admin: a week with 4+ days leaving at/after 18:30 earns +1 sick credit
+//  • Admin: 16+ days in the month leaving at/after 18:30 earns ONE extra leave (owner, 2 Jan 2027)
 //  • Leave usage is decided by the OWNER per worker each month (ask-each-month)
 //  • Advances tracked per employee; deducted in the month's run
 // Roles: accounts PREPARES (attendance only — never sees rates, amounts or
@@ -191,7 +191,7 @@ async function esslToAttendance(buffer, employees, workingDays, holidayDates = [
       // Late arrivals past the group's threshold → graduated cut minutes
       ...(() => { const li = lateInfo(emp.worker_group, agg.inMinsList); return { late_days: li.lateDays, late_cut_minutes: li.cutMinutes }; })(),
       late_stay_days: emp.worker_group === 'fixed_admin' ? agg.lateStays : 0,
-      sick_credit_earned: emp.worker_group === 'fixed_admin' ? agg.sickCreditWeeks : 0,
+      sick_credit_earned: emp.worker_group === 'fixed_admin' ? agg.sickCredit : 0,
     });
   }
   return { applied: updates.length, unmatched, period: parsed.period, updates };
