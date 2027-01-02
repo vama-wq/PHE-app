@@ -158,6 +158,7 @@ const uploaders = {
   chatAttachment:  makeUploader('chat-attachments',   fileFilter, 10),
   pettyCashReceipt: makeUploader('petty-cash',        fileFilter),
   esslReport:      makeUploader('essl-reports',       fileFilter, 25),
+  payrollRemarks:  makeUploader('payroll-remarks',    fileFilter, 25),
   debitNote:       makeUploader('debit-notes',        fileFilter),
   capaPhoto:       makeUploader('capa-photos',        imageOnlyFilter, 10),
   // the issued material slip, photographed at Inventory QC (owner, 30 Dec 2026)
@@ -222,6 +223,7 @@ module.exports = {
   uploadPurchaseQC:      [uploaders.purchaseQC.upload.single('report'),     uploaders.purchaseQC.pushToStorage],
   uploadPettyCashReceipt: [uploaders.pettyCashReceipt.upload.single('receipt'), uploaders.pettyCashReceipt.pushToStorage],
   uploadEsslReport:      [uploaders.esslReport.upload.single('essl'),           uploaders.esslReport.pushToStorage],
+  uploadPayrollRemarks:  [uploaders.payrollRemarks.upload.single('remarks'),    uploaders.payrollRemarks.pushToStorage],
   uploadPurchaseInvoice: [uploaders.purchaseInvoice.upload.single('invoice'), uploaders.purchaseInvoice.pushToStorage],
   uploadPurchaseReceive: [purchaseReceiveFields, pushPurchaseReceiveFields],
   // The invoice is read (not stored) before the receive is saved — memory only.

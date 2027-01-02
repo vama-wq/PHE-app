@@ -2,7 +2,8 @@ const router = require('express').Router();
 const { getDB, logActivity } = require('../db');
 const { authenticate, authorize } = require('../middleware/auth');
 const { notifyRole } = require('./notifications');
-const { uploadEsslReport, deleteFromStorage, downloadFromStorage } = require('../middleware/upload');
+const { uploadEsslReport, uploadPayrollRemarks, deleteFromStorage, downloadFromStorage } = require('../middleware/upload');
+const { readRemarks, proposeFromRemarks, remarkText } = require('../lib/attendanceRemarks');
 const { parseEssl, matchEmployees, esslOtHours, lateInfo } = require('../lib/esslParser');
 
 // ── Payroll ───────────────────────────────────────────────────────────────────
@@ -615,6 +616,9 @@ router.put('/runs/:id/parse-essl', authenticate, authorize('owner', 'accounts'),
       await applyAttendanceUpdates(client, id, result.updates, holidays);
       await repriceRun(client, id, holidays, run.month);
     });
+    // The machine's counts are back: a remarks copy applied before can be applied again.
+    try { await db.run("UPDATE payroll_remarks_sheets SET status='reset' WHERE run_id=$1 AND status='applied'", [id]); }
+    catch (re) { console.error('remarks reset after ESSL re-parse:', re.message); }
     res.json({ message: 'ESSL applied', applied: result.applied, unmatched: result.unmatched, period: result.period });
   } catch (e) {
     console.error('essl parse error:', e);
@@ -1225,6 +1229,132 @@ router.put('/runs/:id/mark-paid', authenticate, authorize('owner'), async (req, 
   } catch (e) {
     console.error('mark paid error:', e);
     res.status(500).json({ error: 'Failed to mark paid' });
+  }
+});
+
+// ── Attendance remarks copy (owner, 2 Jan 2027) ──────────────────────────────
+// "after the original is added, add another upload with the remarks so that
+// you can read and make the changes accordingly". The payroll is made from the
+// machine's ESSL report; accounts types the reasons into its Remarks column
+// (in Word) and uploads that copy here. Claude reads the remarks
+// (lib/attendanceRemarks.js), each remarked day becomes a present/absent change
+// to tick, and the ticked ones are applied with the reason written into the
+// worker's Remarks box and the change log.
+async function remarksReview(db, run, sheet) {
+  const read = sheet?.read_json;
+  if (!read) return null;
+  if (!read.readable) return { readable: false, notes: read.notes || 'The remarks copy could not be read.' };
+  const lines = await db.all(
+    `SELECT pl.id, pl.employee_id, pl.worker_group, pl.present_days, pl.absent_days, e.name
+       FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id WHERE pl.run_id=$1`, [run.id]);
+  const applied = await db.all(
+    "SELECT applied_changes FROM payroll_remarks_sheets WHERE run_id=$1 AND status='applied' AND id <> $2", [run.id, sheet.id]);
+  const appliedKeys = new Set(applied.flatMap(a => (a.applied_changes || []).map(d => d.key)));
+  const p = proposeFromRemarks({ read, lines, holidays: await paidHolidayDates(db, run.month), month: run.month, appliedKeys });
+  return { readable: true, period_from: read.period_from || null, period_to: read.period_to || null, notes: read.notes || '', ...p };
+}
+const sheetOut = (s) => s && ({ id: s.id, file_path: s.file_path, file_name: s.file_name, status: s.status,
+  created_at: s.created_at, applied_at: s.applied_at, applied_changes: s.applied_changes || null });
+
+router.get('/runs/:id/remarks', authenticate, authorize('owner', 'accounts'), async (req, res) => {
+  try {
+    const db = getDB();
+    const run = await db.get('SELECT * FROM payroll_runs WHERE id=$1', [parseInt(req.params.id, 10) || 0]);
+    if (!run) return res.status(404).json({ error: 'Run not found' });
+    const sheet = await db.get("SELECT * FROM payroll_remarks_sheets WHERE run_id=$1 AND status <> 'replaced' ORDER BY id DESC LIMIT 1", [run.id]);
+    res.json({ sheet: sheetOut(sheet), review: sheet && sheet.status === 'read' ? await remarksReview(db, run, sheet) : null });
+  } catch (e) {
+    if (e.code === '42P01') return res.json({ sheet: null, review: null });
+    console.error('remarks get error:', e);
+    res.status(500).json({ error: 'Failed to load the remarks copy' });
+  }
+});
+
+router.post('/runs/:id/remarks', authenticate, authorize('owner', 'accounts'), ...uploadPayrollRemarks, async (req, res) => {
+  const discardFile = () => { if (req.file?.storagePath) deleteFromStorage(req.file.storagePath).catch(() => {}); };
+  try {
+    const db = getDB();
+    const run = await db.get('SELECT * FROM payroll_runs WHERE id=$1', [parseInt(req.params.id, 10) || 0]);
+    if (!run) { discardFile(); return res.status(404).json({ error: 'Run not found' }); }
+    if (!['draft', 'submitted'].includes(run.status)) { discardFile(); return res.status(400).json({ error: 'Attendance is locked after approval' }); }
+    if (!req.file?.buffer) return res.status(400).json({ error: 'Attach the attendance report with the remarks (PDF)' });
+    let read;
+    try { read = await readRemarks({ buffer: req.file.buffer, mimetype: req.file.mimetype, month: run.month }); }
+    catch (re) { console.error('remarks read failed:', re.message); read = { readable: false, notes: 'The remarks copy could not be read just now — try again in a minute.' }; }
+    const sheet = await db.withTransaction(async (client) => {
+      await client.query("UPDATE payroll_remarks_sheets SET status='replaced' WHERE run_id=$1 AND status='read'", [run.id]);
+      const { rows } = await client.query(
+        `INSERT INTO payroll_remarks_sheets (run_id, file_path, file_name, read_json, status, created_by)
+         VALUES ($1,$2,$3,$4::jsonb,'read',$5) RETURNING *`,
+        [run.id, req.file.storagePath || null, req.file.originalname || null, JSON.stringify(read), req.user.id]);
+      return rows[0];
+    });
+    await logActivity(null, null, 'payroll_remarks_read', `Payroll ${run.month}: attendance remarks copy read (${req.file.originalname})`, req.user.id);
+    res.status(201).json({ sheet: sheetOut(sheet), review: await remarksReview(db, run, sheet) });
+  } catch (e) {
+    console.error('remarks upload error:', e);
+    discardFile();
+    if (e.code === '42P01') return res.status(503).json({ error: 'The app is finishing an update — try again in a few minutes.' });
+    res.status(500).json({ error: 'Failed to read the remarks copy' });
+  }
+});
+
+// Apply the ticked days (keys `${date}|${employee_id}`). The proposal is worked
+// out again from the lines as they stand now, so a stale page can't double up.
+router.post('/runs/:id/remarks/:sid/apply', authenticate, authorize('owner', 'accounts'), async (req, res) => {
+  try {
+    const db = getDB();
+    const run = await db.get('SELECT * FROM payroll_runs WHERE id=$1', [parseInt(req.params.id, 10) || 0]);
+    if (!run) return res.status(404).json({ error: 'Run not found' });
+    if (!['draft', 'submitted'].includes(run.status)) return res.status(400).json({ error: 'Attendance is locked after approval' });
+    const sheet = await db.get('SELECT * FROM payroll_remarks_sheets WHERE id=$1 AND run_id=$2', [parseInt(req.params.sid, 10) || 0, run.id]);
+    if (!sheet) return res.status(404).json({ error: 'Remarks copy not found' });
+    if (sheet.status !== 'read') return res.status(400).json({ error: sheet.status === 'applied' ? 'These remarks are already applied' : 'A newer remarks copy has been uploaded' });
+    const keys = new Set((Array.isArray(req.body.keys) ? req.body.keys : []).map(String));
+    const review = await remarksReview(db, run, sheet);
+    if (!review?.readable) return res.status(400).json({ error: 'The remarks copy could not be read — upload it again' });
+    const picked = review.workers.map(w => ({ ...w, days: w.days.filter(d => keys.has(d.key)) })).filter(w => w.days.length);
+    const holidays = await paidHolidayDates(db, run.month);
+    await freezeOriginal(db, run);
+    const applied = [];
+    await db.withTransaction(async (client) => {
+      const lock = await client.query("SELECT status FROM payroll_remarks_sheets WHERE id=$1 FOR UPDATE", [sheet.id]);
+      if (lock.rows[0]?.status !== 'read') throw Object.assign(new Error('These remarks are already applied'), { status: 400 });
+      for (const w of picked) {
+        const { rows } = await client.query(
+          `SELECT pl.*, e.name FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id WHERE pl.id=$1 AND pl.run_id=$2 FOR UPDATE OF pl`, [w.line_id, run.id]);
+        const line = rows[0];
+        if (!line) continue;
+        const dp = w.days.reduce((a, d) => a + d.present_change, 0), da = w.days.reduce((a, d) => a + d.absent_change, 0);
+        const present = Math.max(0, Number(line.present_days || 0) + dp), absent = Math.max(0, Number(line.absent_days || 0) + da);
+        const credit = Math.min(Number(line.leave_credit_used || 0), absent);
+        const text = remarkText(w.days);
+        const remarks = [String(line.remarks || '').trim(), text].filter(Boolean).join(' | ');
+        await client.query(
+          `UPDATE payroll_lines SET present_days=$1, absent_days=$2, leave_credit_used=$3, remarks=$4, long_leave_flag=$5 WHERE id=$6`,
+          [present, absent, credit, remarks, LEAVE_GROUPS.includes(line.worker_group) && absent > MAX_TOGETHER, line.id]);
+        const logged = [];
+        if (Number(line.present_days || 0) !== present) logged.push({ field: 'Present', from: line.present_days, to: present });
+        if (Number(line.absent_days || 0) !== absent) logged.push({ field: 'Absent', from: line.absent_days, to: absent });
+        logged.push({ field: 'Remarks', from: line.remarks, to: remarks });
+        await client.query(
+          `INSERT INTO payroll_change_log (run_id, line_id, employee_name, changes, remark, changed_by)
+           VALUES ($1,$2,$3,$4::jsonb,$5,$6)`, [run.id, line.id, line.name, JSON.stringify(logged), text, req.user.id]);
+        applied.push(...w.days.map(d => ({ key: d.key, date: d.date, worker: d.worker, line_id: d.line_id, remark: d.remark,
+          meaning: d.meaning, decision: d.decision, present_change: d.present_change, absent_change: d.absent_change })));
+      }
+      await repriceRun(client, run.id, holidays, run.month);
+      await client.query(
+        "UPDATE payroll_remarks_sheets SET status='applied', applied_changes=$1::jsonb, applied_by=$2, applied_at=NOW() WHERE id=$3",
+        [JSON.stringify(applied), req.user.id, sheet.id]);
+    });
+    await logActivity(null, null, 'payroll_remarks_applied',
+      `Payroll ${run.month}: ${applied.length} day(s) changed from the attendance remarks copy`, req.user.id);
+    res.json({ message: 'Applied', days: applied.length, workers: picked.length });
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    console.error('remarks apply error:', e);
+    res.status(500).json({ error: 'Failed to apply the remarks — nothing was changed' });
   }
 });
 

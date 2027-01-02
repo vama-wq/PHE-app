@@ -5,6 +5,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import api from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
 import { downloadExcel, fmtDateTime } from '../../lib/utils';
+import RemarksCopy from './RemarksCopy';
 import { ArrowLeft, Banknote, Download, FileText, Send, CheckCircle, AlertTriangle, Save, Upload, Trash2, Pencil, Printer } from 'lucide-react';
 
 const inr = (n) => `₹${Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -36,8 +37,10 @@ export default function PayrollRun() {
   const [saving, setSaving] = useState(false);
   const [warnings, setWarnings] = useState([]);
   const [error, setError] = useState('');
+  const [remarksKey, setRemarksKey] = useState(0); // reloads the remarks copy with the run
 
   const load = () => {
+    setRemarksKey(k => k + 1);
     api.get(`/payroll/runs/${id}/changes`).then(r => setChanges(r.data)).catch(() => {});
     api.get(`/payroll/runs/${id}/missing-workers`).then(r => setMissing(r.data.missing || [])).catch(() => setMissing([]));
     return api.get(`/payroll/runs/${id}`).then(r => { setData(r.data); setEdits({}); }).catch(e => setError(e.response?.data?.error || 'Failed to load'));
@@ -292,6 +295,8 @@ export default function PayrollRun() {
           ))}
         </div>
       )}
+
+      {canWork && <RemarksCopy key={remarksKey} runId={id} editable={editable} dirty={dirty} onApplied={load} />}
 
       {warnings.length > 0 && (
         <div className="mb-4 text-sm rounded-xl px-4 py-3 bg-amber-50 border border-amber-200 text-amber-800">

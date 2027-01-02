@@ -3021,6 +3021,28 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Plater payment QR: migration failed (everything else is migrated):', e.message);
       }
 
+      // ── Attendance remarks copy for a payroll run (owner, 2 Jan 2027) ──
+      // The ESSL report with accounts' remarks, read by Claude; the ticked
+      // day changes applied onto the run's lines (applied_changes keeps them).
+      try {
+        await pool.query(`CREATE TABLE IF NOT EXISTS payroll_remarks_sheets (
+          id SERIAL PRIMARY KEY,
+          run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+          file_path TEXT,
+          file_name TEXT,
+          read_json JSONB,
+          status TEXT NOT NULL DEFAULT 'read',
+          applied_changes JSONB,
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          applied_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          applied_at TIMESTAMPTZ
+        )`);
+        await pool.query(`CREATE INDEX IF NOT EXISTS payroll_remarks_sheets_run ON payroll_remarks_sheets (run_id)`);
+      } catch (e) {
+        console.error('Payroll remarks copy: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {
