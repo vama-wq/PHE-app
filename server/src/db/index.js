@@ -475,7 +475,7 @@ async function initDB(retries = 20, delayMs = 10000) {
       // Worker groups: labour (per-day, no paid leave), fixed_admin (8h std day),
       // fixed_production (10h std day). Fixed groups: salary ÷ 30 per day, +1
       // paid leave/month (carryforward, max 5 into a new year, >7 together
-      // flagged); admin earns +1 sick credit for weeks with 4+ days out ≥18:30.
+      // flagged); admin earns 1 extra leave in a month with 16+ days out ≥18:30 (2 Jan 2027).
       // OT for everyone = hours beyond std day at (day pay ÷ 8)/hour.
       // Accounts prepares attendance; ONLY the owner sees amounts/bank details,
       // approves the run and marks salaries paid (7th of each month).
