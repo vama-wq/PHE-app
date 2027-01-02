@@ -3055,6 +3055,15 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Worker full day: migration failed (everything else is migrated):', e.message);
       }
 
+      // Sunday pay (owner, 2 Jan 2027): a fixed worker who works a Sunday gets
+      // +1 day's pay on top of the salary (that Sunday is paid double).
+      try {
+        await pool.query(`ALTER TABLE payroll_lines ADD COLUMN IF NOT EXISTS sunday_days NUMERIC NOT NULL DEFAULT 0`);
+        await pool.query(`ALTER TABLE payroll_lines ADD COLUMN IF NOT EXISTS sunday_pay NUMERIC NOT NULL DEFAULT 0`);
+      } catch (e) {
+        console.error('Sunday pay: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {

@@ -187,7 +187,7 @@ async function parseEssl(buffer, { holidayDates = [] } = {}) {
       // know the holiday), but it is never an absent day (owner, 2 Oct 2026).
       if ((day.date.getUTCDay() === 0 || holidaySet.has(dayIso)) && row.status !== 'Present' && row.status !== 'Half Day') continue;
       if (!workers.has(key)) {
-        workers.set(key, { display, present: 0, absent: 0, absentDates: [], noOutPunch: 0, inMinsList: [], outMinsList: [], lateStayDates: [], dayTimes: [], days: 0 });
+        workers.set(key, { display, present: 0, absent: 0, absentDates: [], noOutPunch: 0, inMinsList: [], outMinsList: [], lateStayDates: [], dayTimes: [], sundays: 0, days: 0 });
       }
       const w = workers.get(key);
       w.days += 1;
@@ -201,6 +201,9 @@ async function parseEssl(buffer, { holidayDates = [] } = {}) {
         if (inMin && row.status === 'Present') w.inMinsList.push(inMin);
         if (outMin != null && outMin >= LATE_STAY_MIN) w.lateStayDates.push(dayIso);
         w.dayTimes.push({ date: dayIso, inMin: inMin ?? null, outMin: outMin ?? null, status: row.status });
+        // Worked on a calendar Sunday (the device's "WeeklyOff" label is not
+        // used — it also marks Saturdays). Fixed workers get +1 day's pay.
+        if (day.date.getUTCDay() === 0) w.sundays += row.status === 'Half Day' ? 0.5 : 1;
       } else if (/^Absent/.test(row.status)) {
         w.absent += 1;
         w.absentDates.push(dayIso);

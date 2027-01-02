@@ -61,7 +61,8 @@ export default function RemarksCopy({ runId, editable, dirty, onApplied }) {
     const days = w.days.filter(d => !off[d.key]);
     return { p: Math.max(0, w.present_now + days.reduce((a, d) => a + d.present_change, 0)),
              a: Math.max(0, w.absent_now + days.reduce((a, d) => a + d.absent_change, 0)),
-             e: (w.early_now || 0) + days.reduce((a, d) => a + (Number(d.early_minutes) || 0), 0) };
+             e: (w.early_now || 0) + days.reduce((a, d) => a + (Number(d.early_minutes) || 0), 0),
+             s: Math.max(0, (w.sunday_now || 0) + days.reduce((a, d) => a + (Number(d.sunday_change) || 0), 0)) };
   };
 
   return (
@@ -121,6 +122,10 @@ export default function RemarksCopy({ runId, editable, dirty, onApplied }) {
                     Present {fmtN(w.present_now)} → <b className="text-gray-900">{fmtN(t.p)}</b>
                     <span className="mx-2 text-gray-300">|</span>
                     Absent {fmtN(w.absent_now)} → <b className="text-gray-900">{fmtN(t.a)}</b>
+                    {w.days.some(d => d.sunday_change) && (<>
+                      <span className="mx-2 text-gray-300">|</span>
+                      Sundays {fmtN(w.sunday_now || 0)} → <b className="text-green-700">{fmtN(t.s)}</b>
+                    </>)}
                     {(t.e > 0 || w.early_now > 0) && (<>
                       <span className="mx-2 text-gray-300">|</span>
                       Early leave {fmtH(w.early_now || 0)} → <b className="text-red-700">{fmtH(t.e)}</b>

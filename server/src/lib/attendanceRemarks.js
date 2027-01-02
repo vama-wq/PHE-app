@@ -263,8 +263,13 @@ function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = n
       info.push({ ...base, worker: line.name, why: `already counted as ${DECISION_TEXT[r.decision]} — nothing to change` });
       continue;
     }
+    // A Sunday really worked (e.g. company work written as a remark): a fixed
+    // worker gets +1 day's pay for it (owner, 2 Jan 2027) — the Sundays count
+    // moves with the present change.
+    const sunday = new Date(`${date}T00:00:00Z`).getUTCDay() === 0 && line.worker_group !== 'labour' ? dp : 0;
     days.push({ ...base, key, line_id: line.id, employee_id: line.employee_id, worker: line.name, worker_group: line.worker_group,
-      present_change: dp, absent_change: da });
+      present_change: dp, absent_change: da, sunday_change: sunday,
+      ...(sunday > 0 ? { decision_text: `${base.decision_text} · Sunday: +${sunday === 1 ? '1 day' : `${sunday} day`} pay` } : {}) });
   }
 
   // Per worker: the day changes added up onto the line as it stands.
@@ -274,14 +279,16 @@ function proposeFromRemarks({ read, lines, holidays = [], month, appliedKeys = n
     if (!workers.has(d.employee_id)) {
       workers.set(d.employee_id, { line_id: l.id, employee_id: l.employee_id, name: l.name, worker_group: l.worker_group,
         present_now: Number(l.present_days) || 0, absent_now: Number(l.absent_days) || 0,
-        early_now: Number(l.early_leave_minutes) || 0, days: [] });
+        early_now: Number(l.early_leave_minutes) || 0, sunday_now: Number(l.sunday_days) || 0, days: [] });
     }
     workers.get(d.employee_id).days.push(d);
   }
   const out = [...workers.values()].map(w => {
     const p = w.days.reduce((a, d) => a + d.present_change, 0), a = w.days.reduce((x, d) => x + d.absent_change, 0);
     const e = w.days.reduce((x, d) => x + (Number(d.early_minutes) || 0), 0);
-    return { ...w, present_new: Math.max(0, w.present_now + p), absent_new: Math.max(0, w.absent_now + a), early_new: w.early_now + e };
+    const sn = w.days.reduce((x, d) => x + (Number(d.sunday_change) || 0), 0);
+    return { ...w, present_new: Math.max(0, w.present_now + p), absent_new: Math.max(0, w.absent_now + a), early_new: w.early_now + e,
+      sunday_new: Math.max(0, w.sunday_now + sn) };
   }).sort((x, y) => x.name.localeCompare(y.name));
 
   const unexplained = (read.no_out_punch_without_remark || []).map(r => {

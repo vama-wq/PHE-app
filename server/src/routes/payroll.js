@@ -105,7 +105,7 @@ function computeLine(emp, line, holidays = 0, month = null) {
     return {
       daily_rate: rate, monthly_salary: null,
       base_pay: base, ot_amount: otAmount, absent_deduction: 0,
-      holiday_pay: holidayPay, late_deduction: lateDeduction, early_leave_deduction: 0,
+      holiday_pay: holidayPay, late_deduction: lateDeduction, early_leave_deduction: 0, sunday_pay: 0,
       petrol: 0, // labour never receives petrol
       advance_deduction: adv,
       total_payable: base + otAmount + holidayPay - adv - lateDeduction,
@@ -129,15 +129,18 @@ function computeLine(emp, line, holidays = 0, month = null) {
   // Time missed inside the worker's own full day, from a hand-made sheet
   // (Twinkal, December 2026 — owner, 2 Jan 2027): cut by the hour.
   const earlyDeduction = rnd((Math.max(Number(line.early_leave_minutes || 0), 0) / 60) * (perDay / otDiv));
+  // A Sunday worked: +1 day's pay on top of the salary, which already pays the
+  // Sunday — so that Sunday is paid double (owner, 2 Jan 2027). Half day = ½.
+  const sundayPay = rnd(perDay * Math.max(Number(line.sunday_days || 0), 0));
   const pet = rnd(petrol);
   const adv = rnd(advance);
   return {
     daily_rate: r2(perDay), monthly_salary: salary,
     base_pay: rnd(salary) - absentDeduction, ot_amount: otAmount, absent_deduction: absentDeduction,
     holiday_pay: 0, // fixed salary already covers the paid holiday
-    late_deduction: lateDeduction, early_leave_deduction: earlyDeduction,
+    late_deduction: lateDeduction, early_leave_deduction: earlyDeduction, sunday_pay: sundayPay,
     petrol: pet, advance_deduction: adv,
-    total_payable: rnd(salary) - absentDeduction + otAmount + pet - adv - lateDeduction - earlyDeduction,
+    total_payable: rnd(salary) - absentDeduction + otAmount + sundayPay + pet - adv - lateDeduction - earlyDeduction,
   };
 }
 
@@ -192,6 +195,8 @@ async function esslToAttendance(buffer, employees, workingDays, holidayDates = [
       absent_days: absent,
       // OT: labour (5:30 PM) + production-no-leave (7:00 PM); others 0
       ot_hours: esslOtHours(emp.worker_group, agg.outMinsList),
+      // Sundays worked — fixed workers get +1 day's pay each (owner, 2 Jan 2027)
+      sunday_days: FIXED_GROUPS.includes(emp.worker_group) ? (agg.sundays || 0) : 0,
       // Late arrivals past the group's threshold → graduated cut minutes
       ...(() => { const li = lateInfo(emp.worker_group, agg.inMinsList); return { late_days: li.lateDays, late_cut_minutes: li.cutMinutes }; })(),
       ...(() => {
@@ -224,6 +229,7 @@ async function applyAttendanceUpdates(client, runId, updates, holidays = 0) {
       present_days: u.present_days, absent_days: u.absent_days,
       ot_hours: u.ot_hours, late_stay_days: u.late_stay_days, late_cut_minutes: u.late_cut_minutes,
       early_leave_minutes: 0,   // a fresh machine read starts again; the remarks copy is applied again
+      sunday_days: u.sunday_days || 0,
     };
     const emp = { worker_group: line.worker_group, daily_rate: line.eg === 'labour' ? line.e_rate : null,
                   monthly_salary: line.e_salary, petrol_monthly: line.e_petrol };
@@ -232,12 +238,13 @@ async function applyAttendanceUpdates(client, runId, updates, holidays = 0) {
       `UPDATE payroll_lines SET present_days=$1, absent_days=$2, ot_hours=$3, late_stay_days=$4,
          sick_credit_earned=$5, long_leave_flag=$6, late_days=$7, late_cut_minutes=$8, late_deduction=$9,
          base_pay=$10, ot_amount=$11, absent_deduction=$12, holiday_pay=$13, total_payable=$14,
-         early_leave_minutes=0, early_leave_deduction=0
+         early_leave_minutes=0, early_leave_deduction=0, sunday_days=$16, sunday_pay=$17
        WHERE id=$15`,
       [u.present_days, u.absent_days, u.ot_hours, u.late_stay_days, u.sick_credit_earned || 0,
        LEAVE_GROUPS.includes(line.worker_group) && Number(u.absent_days) > MAX_TOGETHER,
        u.late_days || 0, u.late_cut_minutes || 0, pay.late_deduction,
-       pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay, pay.total_payable, line.id]);
+       pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay, pay.total_payable, line.id,
+       u.sunday_days || 0, pay.sunday_pay || 0]);
   }
 }
 
@@ -255,9 +262,9 @@ async function repriceRun(client, runId, holidays, month) {
     const pay = computeLine(emp, line, holidays, month);
     await client.query(
       `UPDATE payroll_lines SET daily_rate=$1, base_pay=$2, ot_amount=$3, absent_deduction=$4, holiday_pay=$5,
-         late_deduction=$6, total_payable=$7, early_leave_deduction=$9 WHERE id=$8`,
+         late_deduction=$6, total_payable=$7, early_leave_deduction=$9, sunday_pay=$10 WHERE id=$8`,
       [pay.daily_rate, pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay,
-       pay.late_deduction, pay.total_payable, line.id, pay.early_leave_deduction || 0]);
+       pay.late_deduction, pay.total_payable, line.id, pay.early_leave_deduction || 0, pay.sunday_pay || 0]);
   }
 }
 
@@ -265,7 +272,7 @@ async function repriceRun(client, runId, holidays, month) {
 // both see everything; they are the only roles the payroll routes admit, so
 // this is a safety net for a role added later, not a filter on accounts.
 const ATTENDANCE_FIELDS = ['id', 'run_id', 'employee_id', 'worker_group', 'present_days', 'absent_days',
-  'ot_hours', 'late_stay_days', 'late_days', 'long_leave_flag', 'remarks', 'name', 'active', 'left_job', 'joined_day'];
+  'ot_hours', 'late_stay_days', 'late_days', 'long_leave_flag', 'remarks', 'name', 'active', 'left_job', 'joined_day', 'sunday_days'];
 function visibleLine(line, owner) {
   if (owner) return line;
   return Object.fromEntries(Object.entries(line).filter(([k]) => ATTENDANCE_FIELDS.includes(k)));
@@ -737,7 +744,8 @@ router.put('/runs/:id/attendance', authenticate, authorize('owner', 'accounts'),
     await freezeOriginal(db, run);
     const isAccounts = req.user.role === 'accounts';
     const ATT_TRACKED = [['present_days', 'Present'], ['absent_days', 'Absent'], ['ot_hours', 'OT hours'],
-      ['late_stay_days', '6:30 stays'], ['leave_credit_used', 'Leave credit'], ['left_job', 'Left (paid days worked only)']];
+      ['late_stay_days', '6:30 stays'], ['leave_credit_used', 'Leave credit'], ['left_job', 'Left (paid days worked only)'],
+      ['sunday_days', 'Sundays worked']];
     const errors = [];
 
     await db.withTransaction(async (client) => {
@@ -764,6 +772,8 @@ router.put('/runs/:id/attendance', authenticate, authorize('owner', 'accounts'),
           late_stay_days: u.late_stay_days != null ? Math.max(parseInt(u.late_stay_days, 10) || 0, 0) : line.late_stay_days,
           leave_credit_used: clampedCredit,
           left_job: u.left_job !== undefined ? (u.left_job === true || u.left_job === 'true') : !!line.left_job,
+          sunday_days: FIXED_GROUPS.includes(line.worker_group) && u.sunday_days != null
+            ? Math.max(Number(u.sunday_days) || 0, 0) : Number(line.sunday_days || 0),
           // late_cut_minutes flows from the row (auto-computed at parse time)
         };
         const finalRemark = u.remarks !== undefined ? ((u.remarks || '').trim() || null) : line.remarks;
@@ -782,13 +792,15 @@ router.put('/runs/:id/attendance', authenticate, authorize('owner', 'accounts'),
         await client.query(
           `UPDATE payroll_lines SET present_days=$1, absent_days=$2, ot_hours=$3, late_stay_days=$4,
              leave_credit_used=$5, remarks=$6, long_leave_flag=$7, late_deduction=$8,
-             base_pay=$9, ot_amount=$10, absent_deduction=$11, holiday_pay=$12, total_payable=$13, left_job=$15
+             base_pay=$9, ot_amount=$10, absent_deduction=$11, holiday_pay=$12, total_payable=$13, left_job=$15,
+             sunday_days=$16
            WHERE id=$14`,
           [merged.present_days, merged.absent_days, merged.ot_hours, merged.late_stay_days, clampedCredit,
            u.remarks !== undefined ? ((u.remarks || '').trim() || null) : line.remarks,
            LEAVE_GROUPS.includes(line.worker_group) && Number(merged.absent_days) > MAX_TOGETHER,
            pay.late_deduction,
-           pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay, pay.total_payable, lineId, merged.left_job]);
+           pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay, pay.total_payable, lineId, merged.left_job,
+           merged.sunday_days]);
         if (diffs.length || remarkChanged) {
           const logged = diffs.map(d => ({ field: d.label, from: d.from, to: d.to }));
           if (remarkChanged) logged.push({ field: 'Remarks', from: line.remarks, to: finalRemark });
@@ -1029,9 +1041,9 @@ router.put('/runs/:id/approve', authenticate, authorize('owner'), async (req, re
         await client.query(
           `UPDATE payroll_lines SET leave_credit_used=$1, advance_deduction=$2,
              base_pay=$3, ot_amount=$4, absent_deduction=$5, holiday_pay=$6, late_deduction=$7, total_payable=$8,
-             early_leave_deduction=$10 WHERE id=$9`,
+             early_leave_deduction=$10, sunday_pay=$11 WHERE id=$9`,
           [creditUsed, deduction, pay.base_pay, pay.ot_amount, pay.absent_deduction, pay.holiday_pay, pay.late_deduction, pay.total_payable, line.id,
-           pay.early_leave_deduction || 0]);
+           pay.early_leave_deduction || 0, pay.sunday_pay || 0]);
         total += Number(pay.total_payable);
         lineCount += 1;
 
@@ -1280,7 +1292,7 @@ async function remarksReview(db, run, sheet) {
   if (!read) return null;
   if (!read.readable) return { readable: false, notes: read.notes || 'The remarks copy could not be read.' };
   const lines = await db.all(
-    `SELECT pl.id, pl.employee_id, pl.worker_group, pl.present_days, pl.absent_days, pl.early_leave_minutes,
+    `SELECT pl.id, pl.employee_id, pl.worker_group, pl.present_days, pl.absent_days, pl.early_leave_minutes, pl.sunday_days,
             e.name, e.full_day_start, e.full_day_end
        FROM payroll_lines pl JOIN employees e ON e.id = pl.employee_id WHERE pl.run_id=$1`, [run.id]);
   const applied = await db.all(
@@ -1365,15 +1377,17 @@ router.post('/runs/:id/remarks/:sid/apply', authenticate, authorize('owner', 'ac
         const present = Math.max(0, Number(line.present_days || 0) + dp), absent = Math.max(0, Number(line.absent_days || 0) + da);
         const credit = Math.min(Number(line.leave_credit_used || 0), absent);
         const early = Number(line.early_leave_minutes || 0) + w.days.reduce((a, d) => a + (Number(d.early_minutes) || 0), 0);
+        const sundays = Math.max(0, Number(line.sunday_days || 0) + w.days.reduce((a, d) => a + (Number(d.sunday_change) || 0), 0));
         const text = remarkText(w.days);
         const remarks = [String(line.remarks || '').trim(), text].filter(Boolean).join(' | ');
         await client.query(
           `UPDATE payroll_lines SET present_days=$1, absent_days=$2, leave_credit_used=$3, remarks=$4, long_leave_flag=$5,
-             early_leave_minutes=$7 WHERE id=$6`,
-          [present, absent, credit, remarks, LEAVE_GROUPS.includes(line.worker_group) && absent > MAX_TOGETHER, line.id, early]);
+             early_leave_minutes=$7, sunday_days=$8 WHERE id=$6`,
+          [present, absent, credit, remarks, LEAVE_GROUPS.includes(line.worker_group) && absent > MAX_TOGETHER, line.id, early, sundays]);
         const logged = [];
         if (Number(line.present_days || 0) !== present) logged.push({ field: 'Present', from: line.present_days, to: present });
         if (Number(line.absent_days || 0) !== absent) logged.push({ field: 'Absent', from: line.absent_days, to: absent });
+        if (Number(line.sunday_days || 0) !== sundays) logged.push({ field: 'Sundays worked', from: Number(line.sunday_days || 0), to: sundays });
         if (Number(line.early_leave_minutes || 0) !== early) logged.push({ field: 'Early leave (minutes)', from: Number(line.early_leave_minutes || 0), to: early });
         logged.push({ field: 'Remarks', from: line.remarks, to: remarks });
         await client.query(
@@ -1381,7 +1395,7 @@ router.post('/runs/:id/remarks/:sid/apply', authenticate, authorize('owner', 'ac
            VALUES ($1,$2,$3,$4::jsonb,$5,$6)`, [run.id, line.id, line.name, JSON.stringify(logged), text, req.user.id]);
         applied.push(...w.days.map(d => ({ key: d.key, date: d.date, worker: d.worker, line_id: d.line_id, remark: d.remark,
           meaning: d.meaning, decision: d.decision, present_change: d.present_change, absent_change: d.absent_change,
-          early_minutes: Number(d.early_minutes) || 0 })));
+          early_minutes: Number(d.early_minutes) || 0, sunday_change: Number(d.sunday_change) || 0 })));
       }
       await repriceRun(client, run.id, holidays, run.month);
       await client.query(

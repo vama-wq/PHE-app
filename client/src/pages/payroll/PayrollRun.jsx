@@ -130,7 +130,7 @@ export default function PayrollRun() {
     try {
       const payload = Object.entries(edits).map(([lineId, ch]) => ({ id: lineId, ...ch }));
       // Attendance fields go to /attendance; owner-only fields to /review
-      const attFields = ['present_days', 'absent_days', 'ot_hours', 'late_stay_days', 'left_job', 'remarks'];
+      const attFields = ['present_days', 'absent_days', 'ot_hours', 'late_stay_days', 'left_job', 'remarks', 'sunday_days'];
       const revFields = ['leave_credit_used', 'sick_credit_earned', 'petrol', 'advance_deduction', 'remarks'];
       const att = payload.map(u => Object.fromEntries(Object.entries(u).filter(([k]) => k === 'id' || attFields.includes(k)))).filter(u => Object.keys(u).length > 1);
       const rev = payload.map(u => Object.fromEntries(Object.entries(u).filter(([k]) => k === 'id' || revFields.includes(k)))).filter(u => Object.keys(u).length > 1);
@@ -387,6 +387,7 @@ export default function PayrollRun() {
                 {canWork && <th className="table-header text-right">Salary</th>}
                 <th className="table-header text-right">Absent</th>
                 <th className="table-header text-right">OT (hrs)</th>
+                <th className="table-header text-right" title="Sundays worked (from the machine, or added from a remark). Each earns +1 day's pay on top of the salary, so that Sunday is paid double. Half day = ½">Sundays</th>
                 <th className="table-header text-right" title="Admin: days the worker stayed till 6:30 pm or later. A worker with her own full day set (e.g. 10:30–6:30): days she worked 30 min extra on top of it. 16 or more = Sick + 1">6:30 Stays</th>
                 <th className="table-header text-right" title="Days punched in after the grace time (auto from ESSL)">Late Days</th>
                 {canWork && (
@@ -398,6 +399,7 @@ export default function PayrollRun() {
                     <th className="table-header text-right" title="Graduated late-arrival salary cut">Late Cut</th>
                     {hasEarly && <th className="table-header text-right" title="Time missed inside the worker's own full day on a hand-made sheet, cut at day pay ÷ 8 per hour">Early Leave</th>}
                     <th className="table-header text-right">OT Amt</th>
+                    <th className="table-header text-right" title="+1 day's pay for each Sunday worked">Sunday Pay</th>
                     <th className="table-header text-right">Petrol</th>
                     <th className="table-header text-right">Advance</th>
                     <th className="table-header text-right">Total</th>
@@ -423,6 +425,7 @@ export default function PayrollRun() {
                   {canWork && <td className="table-cell text-right text-sm">{inr(l.monthly_salary || 0)}</td>}
                   <td className="table-cell text-right">{numInput(l, 'absent_days')}</td>
                   <td className="table-cell text-right">{numInput(l, 'ot_hours')}</td>
+                  <td className="table-cell text-right">{numInput(l, 'sunday_days', { step: '0.5' })}</td>
                   <td className="table-cell text-right">
                     {l.worker_group === 'fixed_admin'
                       ? (<>{numInput(l, 'late_stay_days', { step: '1' })}
@@ -502,6 +505,7 @@ export default function PayrollRun() {
                         </td>
                       )}
                       <td className="table-cell text-right text-sm">{inr(l.ot_amount)}</td>
+                      <td className="table-cell text-right text-sm text-green-700">{Number(l.sunday_pay) ? `+${inr(l.sunday_pay)}` : '—'}</td>
                       <td className="table-cell text-right">
                         {l.worker_group === 'fixed_production_nl'
                           ? <span className="text-sm text-gray-300">—</span>
