@@ -445,7 +445,10 @@ router.post('/', authenticate, authorize('accounts', 'owner'), ...uploadPettyCas
           return fail(400, `Pick a plating company (${platers.join(' / ')})`);
         }
         finalPaidTo = platers.find(c => c.toLowerCase() === to.toLowerCase());
-        if (!req.file) return fail(400, 'A payment QR is required for Plating expenses');
+        // A plater with a saved payment QR needs only the bill (the usual
+        // receipt rule below); otherwise the QR comes with the entry.
+        const v = (await loadVendors(db)).find(x => x.name === finalPaidTo);
+        if (!v?.payment_qr_file && !req.file) return fail(400, 'A payment QR is required for Plating expenses');
         method = 'unpaid_bank';
       }
       if (cat === SAMPLING) {

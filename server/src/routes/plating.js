@@ -75,7 +75,9 @@ const fail = (res, e, what) => {
 router.get('/vendors', authenticate, async (req, res) => {
   const list = await loadVendors(getDB(), { fresh: true });
   res.json(list.map(v => ({ id: v.id, name: v.name, address: v.address || '', shipping_address: v.shipping_address || '', gstin: v.gstin || '', place_of_supply: v.place_of_supply || '',
-    phone: v.phone || '', one_way: !!v.one_way, active: v.active !== false, ready: !!String(v.address || '').trim() })));
+    phone: v.phone || '', one_way: !!v.one_way, active: v.active !== false, ready: !!String(v.address || '').trim(),
+    // The plater's saved payment QR — only the people who pay platers see it.
+    ...(['owner', 'accounts'].includes(req.user.role) ? { payment_qr: v.payment_qr_file || '' } : {}) })));
 });
 function vendorBody(b) {
   const t = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);

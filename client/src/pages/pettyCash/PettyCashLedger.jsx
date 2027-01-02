@@ -29,6 +29,7 @@ const METHOD_BADGES = {
 };
 
 export default function PettyCashLedger() {
+  const { vendors: platerList } = usePlatingVendors(); // saved payment QRs for "Mark as paid"
   const { user } = useAuthStore();
   const isOwner = user.role === 'owner';
   const [data, setData] = useState(null);
@@ -781,6 +782,17 @@ export default function PettyCashLedger() {
             <p className="text-sm text-gray-600">
               {inr(payingEntry.amount)} — {payingEntry.paid_to || payingEntry.category}
             </p>
+            {(() => {
+              // A plater with a saved payment QR: show it to scan and pay.
+              const qr = payingEntry.category === PLATING && platerList.find(v => v.name === payingEntry.paid_to)?.payment_qr;
+              return qr ? (
+                <div className="text-center">
+                  <img src={`/uploads/${qr}`} alt={`${payingEntry.paid_to} payment QR`}
+                    className="mx-auto w-60 max-w-full rounded-lg border border-gray-200" />
+                  <p className="text-[11px] text-gray-500 mt-1">Scan to pay {payingEntry.paid_to}, then choose the bank it went from.</p>
+                </div>
+              ) : null;
+            })()}
             <label className="block text-sm">
               <span className="text-gray-600">Paid on</span>
               <input type="date" className="input mt-1" value={payingOn} max={istTodayInput()}
@@ -1095,6 +1107,9 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
   const isSampling = f.category === SAMPLING;
   const isEmpExpense = f.category === EMPLOYEE_EXPENSE;
   const isPlating = f.category === PLATING;
+  // A plater with a saved payment QR needs only the bill.
+  const platerQr = isPlating ? (platers.find(v => v.name === f.paid_to)?.payment_qr || '') : '';
+  const askQr = isPlating && !platerQr;
   const isPlatingTransport = f.category === PLATING_TRANSPORT;
   const isBankWithdrawal = f.category === BANK_WITHDRAWAL;
   const isBankTransfer = f.category === BANK_TRANSFER;
@@ -1132,7 +1147,7 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
         return setError('Paid To is required.');
       }
       if (isMachinery && !f.description.trim()) return setError('Description is required for Machinery.');
-      if (isPlating && !receipt) return setError('A payment QR is required for Plating.');
+      if (askQr && !receipt) return setError('A payment QR is required for Plating.');
       if (isSampling && !f.repeat_sample_id) {
         if (!f.item_name.trim()) return setError('Item name is required for Sampling.');
         if (!f.unit.trim()) return setError('Unit is required for Sampling.');
@@ -1499,16 +1514,19 @@ function EntryModal({ type, isOwner, receiptLimit, banks = [], existingSamples =
 
             <div>
               <label className="label">
-                {isPlating
+                {askQr
                   ? <>Payment QR <span className="text-red-500">*</span></>
                   : <>Receipt / Bill {needsReceipt ? <span className="text-red-500">*</span> : <span className="text-gray-400 font-normal">(optional below ₹{receiptLimit})</span>}</>}
               </label>
               <label className="flex items-center gap-2 cursor-pointer border border-gray-200 rounded-lg px-3 py-2 hover:border-brand-400 transition-colors bg-gray-50">
                 <Upload size={15} className="text-gray-400 flex-shrink-0" />
-                <span className="text-sm text-gray-600 flex-1 truncate">{receipt ? receipt.name : (isPlating ? 'Attach the payment QR (image / PDF)…' : 'Attach receipt photo / PDF…')}</span>
+                <span className="text-sm text-gray-600 flex-1 truncate">{receipt ? receipt.name : (askQr ? 'Attach the payment QR (image / PDF)…' : isPlating ? 'Attach the plater\'s bill (photo / PDF)…' : 'Attach receipt photo / PDF…')}</span>
                 <input type="file" accept="image/*,.pdf" className="hidden"
                   onChange={e => { setReceipt(e.target.files[0] || null); setError(''); }} />
               </label>
+              {platerQr && (
+                <p className="text-[11px] text-emerald-700 mt-1">{f.paid_to}'s payment QR is saved — just attach the bill.</p>
+              )}
             </div>
           </>
         )}

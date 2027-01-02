@@ -3012,6 +3012,15 @@ async function initDB(retries = 20, delayMs = 10000) {
         console.error('Purchase QC report: migration failed (everything else is migrated):', e.message);
       }
 
+      // ── Plater's saved payment QR (owner, 2 Jan 2027) ──
+      // Saved once per plater; a Plating expense for that plater then needs only
+      // the bill, and the QR shows in the owner's "Mark as paid" popup.
+      try {
+        await pool.query(`ALTER TABLE plating_vendors ADD COLUMN IF NOT EXISTS payment_qr_file TEXT`);
+      } catch (e) {
+        console.error('Plater payment QR: migration failed (everything else is migrated):', e.message);
+      }
+
       console.log('Database connected');
       return; // success
     } catch (err) {
